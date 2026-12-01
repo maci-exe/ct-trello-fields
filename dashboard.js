@@ -95,7 +95,16 @@ var state = {
         null,
 
     nextRefreshAt:
-        null
+        null,
+
+    tab:
+        'overview',
+
+    promo:
+        null,
+
+    abbrIndex:
+        {}
 
 };
 
@@ -229,7 +238,40 @@ var els = {
     copyIssuesButton:
         document.getElementById(
             'copyIssuesButton'
-        )
+        ),
+
+    overviewView:
+        document.getElementById('overviewView'),
+
+    promoView:
+        document.getElementById('promoView'),
+
+    promoTabCount:
+        document.getElementById('promoTabCount'),
+
+    promoNotices:
+        document.getElementById('promoNotices'),
+
+    promoReadyCount:
+        document.getElementById('promoReadyCount'),
+
+    promoWaitingCount:
+        document.getElementById('promoWaitingCount'),
+
+    promoBlockedCount:
+        document.getElementById('promoBlockedCount'),
+
+    promoReadyRows:
+        document.getElementById('promoReadyRows'),
+
+    promoWaitingRows:
+        document.getElementById('promoWaitingRows'),
+
+    promoBlockedRows:
+        document.getElementById('promoBlockedRows'),
+
+    copyPromoButton:
+        document.getElementById('copyPromoButton')
 
 };
 
@@ -1908,6 +1950,50 @@ function buildResult(
             }
 
 
+            // ==================================================
+            // BEFÖRDERUNG
+            // ==================================================
+
+            item.promotion =
+                state.promo
+
+                    ? ctEvaluatePromotion({
+
+                        schema:
+                            schema,
+
+                        promo:
+                            state.promo,
+
+                        abbrIndex:
+                            state.abbrIndex,
+
+                        rankId:
+                            rankId,
+
+                        promotionDate:
+                            values.promotion || '',
+
+                        labels:
+                            card.labels || [],
+
+                        checklists:
+                            card.checklists || [],
+
+                        plausibilityCount:
+                            plausibilityIssues.length,
+
+                        missingCount:
+                            missing.length,
+
+                        today:
+                            getToday()
+
+                    })
+
+                    : null;
+
+
             result.items.push(
                 item
             );
@@ -2611,6 +2697,9 @@ function renderFilteredViews() {
         visibleIds
 
     );
+
+
+    renderPromotions();
 }
 
 
@@ -2646,6 +2735,24 @@ function updateKpiState() {
 // ======================================================
 
 function updateFilterInfo() {
+
+    /*
+     * Im Beförderungs-Tab gelten KPI-Filter nicht,
+     * dort wirkt nur die Suche direkt auf die Listen.
+     */
+
+    if (
+        state.tab ===
+        'promo'
+    ) {
+
+        els.filterInfo.classList.remove(
+            'visible'
+        );
+
+        return;
+    }
+
 
     var labels = {
 
@@ -3683,13 +3790,30 @@ function loadDashboard(options) {
             'name',
             'idList',
             'url',
-            'shortLink'
+            'shortLink',
+            'labels',
+            'checklists'
         ),
 
         t.lists(
             'id',
             'name'
-        )
+        ),
+
+        t.get(
+            'board',
+            'shared',
+            'ctPromo',
+            null
+        ),
+
+        t.board(
+            'labels'
+        ).catch(function () {
+
+            return { labels: [] };
+
+        })
 
     ])
 
@@ -3699,6 +3823,27 @@ function loadDashboard(options) {
             var schema =
                 ctDecodeSchema(
                     values[0]
+                );
+
+
+            state.promo =
+                ctDecodePromo(
+
+                    values[3],
+
+                    schema,
+
+                    (
+                        values[4] &&
+                        values[4].labels
+                    ) || []
+
+                );
+
+
+            state.abbrIndex =
+                ctBuildAbbrIndex(
+                    state.promo
                 );
 
 
@@ -4052,6 +4197,556 @@ els.copyIssuesButton.addEventListener(
 
     }
 );
+
+
+// ======================================================
+// TABS
+// ======================================================
+
+function switchTab(tab) {
+
+    state.tab =
+        tab;
+
+
+    document.querySelectorAll('.tab-button[data-tab]').forEach(
+        function (button) {
+
+            button.classList.toggle(
+                'active',
+                button.getAttribute('data-tab') === tab
+            );
+        }
+    );
+
+
+    els.overviewView.hidden =
+        tab !== 'overview';
+
+
+    els.promoView.hidden =
+        tab !== 'promo';
+
+
+    updateFilterInfo();
+}
+
+
+document.querySelectorAll('.tab-button[data-tab]').forEach(
+    function (button) {
+
+        button.addEventListener(
+            'click',
+            function () {
+
+                switchTab(
+                    button.getAttribute('data-tab')
+                );
+            }
+        );
+    }
+);
+
+
+// ======================================================
+// BEFÖRDERUNG: DATEN
+// ======================================================
+
+var PROMO_REASON_CLASS = {
+    wait: 'issue-warning',
+    date: 'issue-error',
+    strike: 'issue-error',
+    training: 'issue-error',
+    plaus: 'issue-error',
+    complete: 'issue-error'
+};
+
+
+function getPromotionGroups() {
+
+    var groups = {
+        ready: [],
+        waiting: [],
+        blocked: []
+    };
+
+
+    if (!state.result) {
+        return groups;
+    }
+
+
+    state.result.items.forEach(function (item) {
+
+        if (
+            !item.promotion ||
+            !matchesSearch(item)
+        ) {
+            return;
+        }
+
+        groups[item.promotion.status].push(item);
+    });
+
+
+    function byName(a, b) {
+
+        return String(a.card.name || '').localeCompare(
+            String(b.card.name || ''),
+            'de'
+        );
+    }
+
+
+    function rankIndex(item) {
+
+        var ranks =
+            state.promo
+                ? state.promo.ranks
+                : [];
+
+        return ranks.findIndex(function (rank) {
+            return rank.id === item.promotion.fromId;
+        });
+    }
+
+
+    // Möglich: höchster Rang zuerst, dann Name
+    groups.ready.sort(function (a, b) {
+        return rankIndex(b) - rankIndex(a) || byName(a, b);
+    });
+
+
+    // Wartezeit: frühestes Datum zuerst
+    groups.waiting.sort(function (a, b) {
+        return a.promotion.earliest.localeCompare(b.promotion.earliest) || byName(a, b);
+    });
+
+
+    // Blockiert: am wenigsten offen zuerst
+    groups.blocked.sort(function (a, b) {
+
+        function weight(item) {
+
+            var blocking =
+                item.promotion.reasons.filter(function (reason) {
+                    return reason.type !== 'wait';
+                }).length;
+
+            return blocking * 100 + item.promotion.missingTrainings.length;
+        }
+
+        return weight(a) - weight(b) || byName(a, b);
+    });
+
+
+    return groups;
+}
+
+
+// ======================================================
+// BEFÖRDERUNG: RENDER
+// ======================================================
+
+function renderPromotions() {
+
+    if (!state.result) {
+        return;
+    }
+
+
+    var groups =
+        getPromotionGroups();
+
+
+    // Tab-Zähler ohne Suche, damit er stabil bleibt
+    var totalReady =
+        state.result.items.filter(function (item) {
+            return item.promotion && item.promotion.status === 'ready';
+        }).length;
+
+
+    els.promoTabCount.textContent =
+        totalReady;
+
+    els.promoTabCount.classList.toggle(
+        'has-items',
+        totalReady > 0
+    );
+
+
+    els.promoReadyCount.textContent =
+        groups.ready.length;
+
+    els.promoWaitingCount.textContent =
+        groups.waiting.length;
+
+    els.promoBlockedCount.textContent =
+        groups.blocked.length;
+
+
+    renderPromotionNotices();
+
+
+    renderPromotionRows(
+        els.promoReadyRows,
+        groups.ready,
+        'Aktuell kann niemand befördert werden.'
+    );
+
+    renderPromotionRows(
+        els.promoWaitingRows,
+        groups.waiting,
+        'Niemand wartet nur noch auf die Mindestzeit.'
+    );
+
+    renderPromotionRows(
+        els.promoBlockedRows,
+        groups.blocked,
+        'Keine blockierten Karten.'
+    );
+
+
+    els.copyPromoButton.disabled =
+        !groups.ready.length &&
+        !groups.waiting.length;
+}
+
+
+function renderPromotionNotices() {
+
+    var notices =
+        [];
+
+
+    if (
+        state.promo &&
+        state.promo.isDefault
+    ) {
+
+        notices.push({
+            type: 'info',
+            html:
+                'Es gelten die <strong>Standard-Kriterien</strong> ' +
+                '(7 Tage Wartezeit, kein Strike, Fortbildungen). ' +
+                'Anpassen unter <strong>CT Fields → Beförderungskriterien</strong>.'
+        });
+    }
+
+
+    var unreadable =
+        state.result.items.filter(function (item) {
+            return item.promotion && item.promotion.checklistUnreadable;
+        }).length;
+
+
+    if (unreadable) {
+
+        notices.push({
+            type: 'warning',
+            html:
+                'Bei <strong>' + unreadable + '</strong> Karte(n) hat Trello die einzelnen ' +
+                'Checklisten-Punkte nicht mitgeliefert. Diese Karten stehen deshalb unter „Blockiert“. ' +
+                'Falls das öfter passiert, muss das Laden auf die Trello-REST-API umgestellt werden.'
+        });
+    }
+
+
+    var unknown =
+        {};
+
+
+    state.result.items.forEach(function (item) {
+
+        if (!item.promotion) {
+            return;
+        }
+
+        item.promotion.unknownTags.forEach(function (tag) {
+            unknown[tag] = true;
+        });
+    });
+
+
+    var unknownList =
+        Object.keys(unknown);
+
+
+    if (unknownList.length) {
+
+        notices.push({
+            type: 'warning',
+            html:
+                'Unbekannte Rang-Angaben in Checklisten: ' +
+                unknownList.map(function (tag) {
+                    return '<strong>(ab ' + escapeHtml(tag) + ')</strong>';
+                }).join(', ') +
+                '. Diese Punkte zählen vorerst als Pflicht. ' +
+                'Kürzel unter CT Fields → Beförderungskriterien ergänzen oder den Checklisten-Punkt korrigieren.'
+        });
+    }
+
+
+    els.promoNotices.innerHTML =
+        notices.map(function (notice) {
+
+            return (
+                '<div class="promo-notice' +
+                (notice.type === 'info' ? ' info' : '') +
+                '">' +
+                notice.html +
+                '</div>'
+            );
+
+        }).join('');
+}
+
+
+function renderPromotionRows(container, items, emptyText) {
+
+    container.innerHTML =
+        '';
+
+
+    if (!items.length) {
+
+        container.innerHTML =
+            '<div class="empty">' +
+            escapeHtml(
+                state.search
+                    ? 'Keine Treffer für die Suche.'
+                    : emptyText
+            ) +
+            '</div>';
+
+        return;
+    }
+
+
+    items.forEach(function (item) {
+
+        var promotion =
+            item.promotion;
+
+
+        var sub =
+            '<span class="promo-step">' +
+            escapeHtml(promotion.fromLabel) +
+            ' → ' +
+            escapeHtml(promotion.toLabel) +
+            '</span>';
+
+
+        if (item.values.promotion) {
+
+            sub +=
+                ' · Letzte Beförderung: ' +
+                escapeHtml(formatDate(item.values.promotion));
+        }
+
+
+        if (item.ctId) {
+
+            sub +=
+                ' · ID ' +
+                escapeHtml(item.ctId);
+        }
+
+
+        var missingHtml =
+            promotion.missingTrainings.length
+
+                ? '<div class="promo-missing">Offen: ' +
+                    promotion.missingTrainings.map(escapeHtml).join(', ') +
+                    '</div>'
+
+                : '';
+
+
+        var tags =
+            [];
+
+
+        if (promotion.status === 'ready') {
+
+            tags.push(
+                '<span class="badge badge-green">' +
+                (
+                    promotion.earliest
+                        ? 'möglich seit ' + escapeHtml(formatDate(promotion.earliest))
+                        : 'möglich'
+                ) +
+                '</span>'
+            );
+        }
+
+
+        if (promotion.status === 'waiting') {
+
+            tags.push(
+                '<span class="badge badge-yellow">ab ' +
+                escapeHtml(formatDate(promotion.earliest)) +
+                ' (' +
+                escapeHtml(promotion.reasons[0].text) +
+                ')</span>'
+            );
+        }
+
+
+        if (promotion.status === 'blocked') {
+
+            promotion.reasons.forEach(function (reason) {
+
+                var text =
+                    reason.text;
+
+
+                if (reason.type === 'strike') {
+                    text = 'Strike: ' + text;
+                }
+
+
+                if (
+                    reason.type === 'wait' &&
+                    promotion.earliest
+                ) {
+                    text = 'ab ' + formatDate(promotion.earliest);
+                }
+
+
+                tags.push(
+                    '<span class="issue ' +
+                    (PROMO_REASON_CLASS[reason.type] || 'issue-muted') +
+                    '">' +
+                    escapeHtml(text) +
+                    '</span>'
+                );
+            });
+        }
+
+
+        var row =
+            document.createElement('div');
+
+        row.className =
+            'promo-row';
+
+
+        row.innerHTML =
+            '<div>' +
+                '<div class="card-name">' + escapeHtml(item.card.name) + '</div>' +
+                '<div class="subtext">' + sub + '</div>' +
+                missingHtml +
+            '</div>' +
+            '<div class="issue-tags">' + tags.join('') + '</div>';
+
+
+        row.addEventListener('click', function () {
+            openCard(item.card);
+        });
+
+
+        container.appendChild(row);
+    });
+}
+
+
+// ======================================================
+// BEFÖRDERUNG: DISCORD-TEXT
+// ======================================================
+
+function buildPromotionText() {
+
+    var groups =
+        getPromotionGroups();
+
+
+    var lines =
+        [];
+
+
+    if (groups.ready.length) {
+
+        lines.push('**Beförderung möglich (' + groups.ready.length + ')**');
+
+        groups.ready.forEach(function (item) {
+
+            lines.push(
+                '• ' + item.card.name + ' – ' +
+                item.promotion.fromLabel + ' → ' + item.promotion.toLabel
+            );
+        });
+    }
+
+
+    if (groups.waiting.length) {
+
+        if (lines.length) {
+            lines.push('');
+        }
+
+        lines.push('**Demnächst möglich (' + groups.waiting.length + ')**');
+
+        groups.waiting.forEach(function (item) {
+
+            lines.push(
+                '• ' + item.card.name + ' – ' +
+                item.promotion.fromLabel + ' → ' + item.promotion.toLabel +
+                ' (ab ' + formatDate(item.promotion.earliest) + ')'
+            );
+        });
+    }
+
+
+    return lines.join('\n');
+}
+
+
+els.copyPromoButton.addEventListener(
+    'click',
+    function () {
+
+        var text =
+            buildPromotionText();
+
+
+        if (!text) {
+            return;
+        }
+
+
+        copyText(text)
+
+        .then(function () {
+            flashPromoButton('Kopiert ✓');
+        })
+
+        .catch(function (error) {
+
+            console.error(
+                'CT Dashboard Copy Error:',
+                error
+            );
+
+            flashPromoButton('Kopieren fehlgeschlagen');
+        });
+    }
+);
+
+
+function flashPromoButton(text) {
+
+    els.copyPromoButton.textContent =
+        text;
+
+
+    setTimeout(function () {
+
+        els.copyPromoButton.textContent =
+            'Liste kopieren';
+
+    }, 1800);
+}
 
 
 // ======================================================
