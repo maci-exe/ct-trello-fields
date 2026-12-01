@@ -17,11 +17,24 @@ var defaultsButton =
 var saveButton =
     document.getElementById('saveButton');
 
-var status =
+/*
+ * Nicht "status" nennen: kollidiert global mit window.status
+ * (Browser-Eigenschaft, nimmt nur Strings) -> Anzeige blieb immer "Bereit".
+ */
+var statusEl =
     document.getElementById('status');
 
 var sizeInfo =
     document.getElementById('sizeInfo');
+
+var promoChecklistInput =
+    document.getElementById('promoChecklist');
+
+var promoLabelsContainer =
+    document.getElementById('promoLabels');
+
+var promoRanksContainer =
+    document.getElementById('promoRanks');
 
 
 // ======================================================
@@ -40,6 +53,13 @@ var isDirty = false;
 var openState = {};
 
 var saveButtonTimer = null;
+
+// Beförderungskriterien
+var promo = null;
+
+var boardLabels = [];
+
+var activeTab = 'fields';
 
 
 // ======================================================
@@ -113,9 +133,9 @@ function getCssColor(value) {
 
 function setStatus(message, type) {
 
-    status.textContent = message;
+    statusEl.textContent = message;
 
-    status.className =
+    statusEl.className =
         'status-pill status-' +
         (type || 'neutral');
 }
@@ -1269,6 +1289,17 @@ function renderField(
 
 function render() {
 
+    if (!promo) {
+
+        promo =
+            ctDecodePromo(
+                boardSharedData.ctPromo,
+                schema,
+                boardLabels
+            );
+    }
+
+
     fieldsContainer.innerHTML =
         '';
 
@@ -1444,6 +1475,15 @@ function calculateProjectedSize() {
         encoded;
 
 
+    if (promo) {
+
+        projected.ctPromo =
+            ctEncodePromo(
+                getSyncedPromo()
+            );
+    }
+
+
     return JSON.stringify(
         projected
     ).length;
@@ -1542,6 +1582,40 @@ addFieldButton.addEventListener(
 defaultsButton.addEventListener(
     'click',
     function () {
+
+        if (activeTab === 'promo') {
+
+            var confirmedPromo =
+                window.confirm(
+                    'Standard-Beförderungskriterien laden?\n\n' +
+                    'Die Felder bleiben unverändert. ' +
+                    'Gespeichert wird erst nach Klick auf "Einstellungen speichern".'
+                );
+
+
+            if (!confirmedPromo) {
+                return;
+            }
+
+
+            promo =
+                ctGetDefaultPromo(
+                    schema,
+                    boardLabels
+                );
+
+
+            renderPromo();
+
+
+            markDirty(
+                'Standard-Kriterien geladen – noch nicht gespeichert'
+            );
+
+
+            return;
+        }
+
 
         var confirmed =
             window.confirm(
@@ -1655,8 +1729,33 @@ saveButton.addEventListener(
         }
 
 
+        promo =
+            getSyncedPromo();
+
+
+        var promoValidation =
+            validatePromo();
+
+
+        if (!promoValidation.valid) {
+
+            setStatus(
+                promoValidation.message,
+                'error'
+            );
+
+            switchTab('promo');
+
+            return;
+        }
+
+
         var encoded =
             ctEncodeSchema(schema);
+
+
+        var encodedPromo =
+            ctEncodePromo(promo);
 
 
         var projectedSize =
@@ -1721,8 +1820,10 @@ saveButton.addEventListener(
                 return t.set(
                     'board',
                     'shared',
-                    'ctSchema',
-                    encoded
+                    {
+                        ctSchema: encoded,
+                        ctPromo: encodedPromo
+                    }
                 );
 
             })
@@ -1731,23 +1832,34 @@ saveButton.addEventListener(
 
                 return t.get(
                     'board',
-                    'shared',
-                    'ctSchema',
-                    null
+                    'shared'
                 );
 
             })
 
             .then(function (
-                savedSchema
+                saved
             ) {
+
+                saved =
+                    saved || {};
+
 
                 if (
                     JSON.stringify(
-                        savedSchema
+                        saved.ctSchema
                     ) !==
                     JSON.stringify(
                         encoded
+                    )
+
+                    ||
+
+                    JSON.stringify(
+                        saved.ctPromo
+                    ) !==
+                    JSON.stringify(
+                        encodedPromo
                     )
                 ) {
 
@@ -1759,6 +1871,17 @@ saveButton.addEventListener(
 
                 boardSharedData.ctSchema =
                     encoded;
+
+
+                boardSharedData.ctPromo =
+                    encodedPromo;
+
+
+                promo.isDefault =
+                    false;
+
+
+                renderPromo();
 
 
                 delete boardSharedData.ctConfig;
@@ -1841,13 +1964,40 @@ setStatus(
 );
 
 
-t.get(
-    'board',
-    'shared'
+Promise.all([
 
-).then(function (
-    shared
+    t.get(
+        'board',
+        'shared'
+    ),
+
+    t.board(
+        'labels'
+    ).catch(function (error) {
+
+        console.error(
+            'CT Fields Label Load Error:',
+            error
+        );
+
+        return { labels: [] };
+
+    })
+
+]).then(function (
+    values
 ) {
+
+    var shared =
+        values[0];
+
+
+    boardLabels =
+        (
+            values[1] &&
+            values[1].labels
+        ) || [];
+
 
     boardSharedData =
         shared || {};
@@ -1975,4 +2125,578 @@ t.get(
         'dirty'
     );
 
+});
+
+
+
+// ======================================================
+// TABS
+// ======================================================
+
+function switchTab(tab) {
+
+    activeTab =
+        tab;
+
+
+    document.querySelectorAll('.tab-button').forEach(
+        function (button) {
+
+            button.classList.toggle(
+                'active',
+                button.getAttribute('data-tab') === tab
+            );
+        }
+    );
+
+
+    document.getElementById('tabFields').hidden =
+        tab !== 'fields';
+
+
+    document.getElementById('tabPromo').hidden =
+        tab !== 'promo';
+
+
+    defaultsButton.textContent =
+        tab === 'promo'
+            ? 'Standard-Kriterien laden'
+            : 'Standardwerte laden';
+
+
+    if (tab === 'promo') {
+
+        /*
+         * Ränge können im Tab "Felder" geändert worden sein
+         * (auch ungespeichert) – daher neu abgleichen.
+         */
+
+        promo =
+            getSyncedPromo();
+
+
+        renderPromo();
+    }
+}
+
+
+document.querySelectorAll('.tab-button').forEach(
+    function (button) {
+
+        button.addEventListener(
+            'click',
+            function () {
+
+                switchTab(
+                    button.getAttribute('data-tab')
+                );
+            }
+        );
+    }
+);
+
+
+// ======================================================
+// BEFÖRDERUNGSKRITERIEN: SCHEMA-ABGLEICH
+// ======================================================
+
+/*
+ * Legt die aktuellen Kriterien über das aktuelle Schema:
+ * neue Ränge -> Standardwerte, gelöschte Ränge -> weg,
+ * Reihenfolge wie im Rang-Feld.
+ */
+
+function getSyncedPromo() {
+
+    if (!promo) {
+
+        return ctGetDefaultPromo(
+            schema,
+            boardLabels
+        );
+    }
+
+
+    var synced =
+        ctDecodePromo(
+            ctEncodePromo(promo),
+            schema,
+            boardLabels
+        );
+
+
+    synced.isDefault =
+        !!promo.isDefault;
+
+
+    return synced;
+}
+
+
+function getRankOptions() {
+
+    var rankField =
+        schema.fields.find(function (field) {
+            return field.id === 'rank' && field.type === 'select';
+        });
+
+
+    return rankField
+        ? rankField.options || []
+        : null;
+}
+
+
+// ======================================================
+// BEFÖRDERUNGSKRITERIEN: VALIDIERUNG
+// ======================================================
+
+function validatePromo() {
+
+    var rankOptions =
+        getRankOptions() || [];
+
+
+    var labelById =
+        {};
+
+    rankOptions.forEach(function (option) {
+        labelById[option.id] = option.label;
+    });
+
+
+    var usedTraining =
+        promo.ranks.some(function (rank) {
+            return rank.on && rank.training;
+        });
+
+
+    if (
+        usedTraining &&
+        !String(promo.checklist || '').trim()
+    ) {
+
+        return {
+            valid: false,
+            message: 'Beförderung: Name der Checkliste fehlt.'
+        };
+    }
+
+
+    var seen =
+        {};
+
+
+    for (var i = 0; i < promo.ranks.length; i++) {
+
+        var rank =
+            promo.ranks[i];
+
+
+        if (
+            rank.days < 0 ||
+            rank.days > 3650
+        ) {
+
+            return {
+                valid: false,
+                message: 'Beförderung: Ungültige Wartezeit bei ' + labelById[rank.id] + '.'
+            };
+        }
+
+
+        var abbrs =
+            ctSplitAbbr(rank.abbr);
+
+
+        for (var j = 0; j < abbrs.length; j++) {
+
+            if (seen[abbrs[j]]) {
+
+                return {
+                    valid: false,
+                    message:
+                        'Beförderung: Kürzel "' + abbrs[j] + '" ist bei ' +
+                        seen[abbrs[j]] + ' und ' + labelById[rank.id] + ' vergeben.'
+                };
+            }
+
+
+            seen[abbrs[j]] =
+                labelById[rank.id];
+        }
+    }
+
+
+    return {
+        valid: true
+    };
+}
+
+
+// ======================================================
+// BEFÖRDERUNGSKRITERIEN: RENDER
+// ======================================================
+
+var LABEL_COLORS = {
+    green: '#4bce97', yellow: '#f5cd47', orange: '#fea362',
+    red: '#f87168', purple: '#9f8fef', blue: '#579dff',
+    sky: '#6cc3e0', lime: '#94c748', pink: '#e774bb', black: '#8c9bab'
+};
+
+
+function getLabelColor(color) {
+
+    if (!color) {
+        return 'transparent';
+    }
+
+    var base =
+        String(color).replace(/_(light|dark)$/, '');
+
+    return LABEL_COLORS[base] || '#8c9bab';
+}
+
+
+function renderPromo() {
+
+    if (!promo) {
+        return;
+    }
+
+
+    // ---------- Allgemein ----------
+
+    promoChecklistInput.value =
+        promo.checklist || '';
+
+
+    promoLabelsContainer.innerHTML =
+        '';
+
+
+    if (!boardLabels.length) {
+
+        promoLabelsContainer.innerHTML =
+            '<span class="promo-hint">Auf diesem Board gibt es keine Labels.</span>';
+    }
+
+
+    boardLabels.forEach(function (label) {
+
+        var pick =
+            document.createElement('label');
+
+        pick.className =
+            'label-pick';
+
+
+        var checkbox =
+            document.createElement('input');
+
+        checkbox.type =
+            'checkbox';
+
+        checkbox.checked =
+            promo.strikeLabels.indexOf(label.id) !== -1;
+
+
+        checkbox.addEventListener('change', function () {
+
+            promo.strikeLabels =
+                promo.strikeLabels.filter(function (id) {
+                    return id !== label.id;
+                });
+
+
+            if (checkbox.checked) {
+                promo.strikeLabels.push(label.id);
+            }
+
+
+            markDirty();
+        });
+
+
+        var dot =
+            document.createElement('span');
+
+        dot.className =
+            'label-dot';
+
+        dot.style.background =
+            getLabelColor(label.color);
+
+
+        var text =
+            document.createElement('span');
+
+        text.textContent =
+            label.name || '(ohne Namen)';
+
+
+        pick.appendChild(checkbox);
+        pick.appendChild(dot);
+        pick.appendChild(text);
+
+        promoLabelsContainer.appendChild(pick);
+    });
+
+
+    // ---------- Ränge ----------
+
+    promoRanksContainer.innerHTML =
+        '';
+
+
+    var rankOptions =
+        getRankOptions();
+
+
+    if (!rankOptions || !rankOptions.length) {
+
+        promoRanksContainer.innerHTML =
+            '<div class="promo-empty">Kein Auswahlfeld mit der ID „rank“ gefunden. ' +
+            'Ohne Rang-Feld können keine Kriterien hinterlegt werden.</div>';
+
+        return;
+    }
+
+
+    if (promo.isDefault) {
+
+        var note =
+            document.createElement('div');
+
+        note.className =
+            'promo-hint';
+
+        note.textContent =
+            'Noch nicht gespeichert – aktuell gelten diese Standardwerte.';
+
+        promoRanksContainer.appendChild(note);
+    }
+
+
+    var table =
+        document.createElement('table');
+
+    table.className =
+        'promo-table';
+
+
+    table.innerHTML =
+        '<thead><tr>' +
+            '<th>Schritt</th>' +
+            '<th class="center">Aktiv</th>' +
+            '<th>Kürzel</th>' +
+            '<th>Wartezeit (Tage)</th>' +
+            '<th class="center">Kein Strike</th>' +
+            '<th class="center">Fortbildungen</th>' +
+            '<th class="center">Keine Plausi-Fehler</th>' +
+            '<th class="center">Pflichtfelder</th>' +
+        '</tr></thead>';
+
+
+    var tbody =
+        document.createElement('tbody');
+
+
+    promo.ranks.forEach(function (rank, index) {
+
+        var option =
+            rankOptions[index];
+
+        var next =
+            rankOptions[index + 1];
+
+
+        var row =
+            document.createElement('tr');
+
+
+        // Schritt
+        var stepCell =
+            document.createElement('td');
+
+        stepCell.className =
+            'promo-step';
+
+        stepCell.textContent =
+            option.label;
+
+
+        var arrow =
+            document.createElement('span');
+
+        arrow.textContent =
+            next
+                ? ' → ' + next.label
+                : ' (höchster Rang)';
+
+        stepCell.appendChild(arrow);
+
+        row.appendChild(stepCell);
+
+
+        // Aktiv
+        row.appendChild(
+            createCheckCell(rank, 'on', !next, function () {
+                row.classList.toggle('off', !rank.on);
+            })
+        );
+
+
+        // Kürzel (auch für höchsten Rang nötig, wegen "(ab XYZ)")
+        var abbrCell =
+            document.createElement('td');
+
+        abbrCell.className =
+            'keep';
+
+
+        var abbrInput =
+            document.createElement('input');
+
+        abbrInput.type =
+            'text';
+
+        abbrInput.value =
+            rank.abbr || '';
+
+        abbrInput.placeholder =
+            'z. B. CPL';
+
+
+        abbrInput.addEventListener('input', function () {
+
+            rank.abbr =
+                abbrInput.value;
+
+            markDirty();
+        });
+
+
+        abbrCell.appendChild(abbrInput);
+
+        row.appendChild(abbrCell);
+
+
+        // Wartezeit
+        var daysCell =
+            document.createElement('td');
+
+
+        var daysInput =
+            document.createElement('input');
+
+        daysInput.type =
+            'number';
+
+        daysInput.min =
+            '0';
+
+        daysInput.step =
+            '1';
+
+        daysInput.value =
+            String(rank.days);
+
+        daysInput.disabled =
+            !next;
+
+
+        daysInput.addEventListener('input', function () {
+
+            var value =
+                parseInt(daysInput.value, 10);
+
+            rank.days =
+                isNaN(value) || value < 0
+                    ? 0
+                    : value;
+
+            markDirty();
+        });
+
+
+        daysCell.appendChild(daysInput);
+
+        row.appendChild(daysCell);
+
+
+        // Flags
+        row.appendChild(createCheckCell(rank, 'strike', !next));
+        row.appendChild(createCheckCell(rank, 'training', !next));
+        row.appendChild(createCheckCell(rank, 'plaus', !next));
+        row.appendChild(createCheckCell(rank, 'complete', !next));
+
+
+        row.classList.toggle('off', !rank.on);
+
+
+        tbody.appendChild(row);
+    });
+
+
+    table.appendChild(tbody);
+
+    promoRanksContainer.appendChild(table);
+}
+
+
+function createCheckCell(rank, key, disabled, onChange) {
+
+    var cell =
+        document.createElement('td');
+
+    cell.className =
+        'center' + (key === 'on' ? ' keep' : '');
+
+
+    var checkbox =
+        document.createElement('input');
+
+    checkbox.type =
+        'checkbox';
+
+    checkbox.checked =
+        !!rank[key];
+
+    checkbox.disabled =
+        !!disabled;
+
+
+    checkbox.addEventListener('change', function () {
+
+        rank[key] =
+            checkbox.checked;
+
+
+        if (onChange) {
+            onChange();
+        }
+
+
+        markDirty();
+    });
+
+
+    cell.appendChild(checkbox);
+
+
+    return cell;
+}
+
+
+promoChecklistInput.addEventListener('input', function () {
+
+    if (!promo) {
+        return;
+    }
+
+    promo.checklist =
+        promoChecklistInput.value;
+
+    markDirty();
 });
