@@ -1,5 +1,21 @@
+/*
+ * appKey wird für t.getRestApi() gebraucht
+ * (Checklisten-Punkte über die Trello-REST-API).
+ */
+
 var t =
-    window.TrelloPowerUp.iframe();
+    window.TrelloPowerUp.iframe(
+
+        window.CT_TRELLO_APP_KEY
+
+            ? {
+                appKey: window.CT_TRELLO_APP_KEY,
+                appName: window.CT_TRELLO_APP_NAME || 'CT Fields'
+            }
+
+            : undefined
+
+    );
 
 
 // ======================================================
@@ -104,7 +120,21 @@ var state = {
         null,
 
     abbrIndex:
-        {}
+        {},
+
+    /*
+     * Woher kommen die Checklisten-Punkte?
+     * 'rest'          REST-API, zuverlässig
+     * 'unauthorized'  Nutzer hat noch nicht autorisiert
+     * 'no-key'        kein API-Key in config.js
+     * 'error'         REST-Abruf fehlgeschlagen
+     * 'skip'          kein Rang prüft Fortbildungen
+     */
+    checklistSource:
+        null,
+
+    checklistError:
+        ''
 
 };
 
@@ -3792,7 +3822,8 @@ function loadDashboard(options) {
             'url',
             'shortLink',
             'labels',
-            'checklists'
+            'checklists',
+            'badges'
         ),
 
         t.lists(
@@ -3847,17 +3878,27 @@ function loadDashboard(options) {
                 );
 
 
-            return analyze(
-
-                schema,
-
+            var cards =
                 values[1] ||
-                [],
+                [];
 
-                values[2] ||
-                []
 
-            );
+            return loadChecklists(
+                cards
+            ).then(function () {
+
+                return analyze(
+
+                    schema,
+
+                    cards,
+
+                    values[2] ||
+                    []
+
+                );
+
+            });
 
         }
     )
@@ -4440,14 +4481,54 @@ function renderPromotionNotices() {
         }).length;
 
 
-    if (unreadable) {
+    if (state.checklistSource === 'unauthorized') {
 
         notices.push({
             type: 'warning',
             html:
-                'Bei <strong>' + unreadable + '</strong> Karte(n) hat Trello die einzelnen ' +
-                'Checklisten-Punkte nicht mitgeliefert. Diese Karten stehen deshalb unter „Blockiert“. ' +
-                'Falls das öfter passiert, muss das Laden auf die Trello-REST-API umgestellt werden.'
+                '<strong>Fortbildungen können noch nicht geprüft werden.</strong> ' +
+                'Trello liefert die abgehakten Checklisten-Punkte nur mit deiner Erlaubnis ' +
+                '(einmalig, nur Lesezugriff). ' +
+                '<button type="button" class="secondary-button notice-button" data-action="authorize">' +
+                'Trello-Zugriff erlauben</button>'
+        });
+    }
+
+
+    if (state.checklistSource === 'no-key') {
+
+        notices.push({
+            type: 'warning',
+            html:
+                '<strong>Fortbildungen können nicht zuverlässig geprüft werden:</strong> ' +
+                'In <code>config.js</code> ist kein Trello API-Key eingetragen (<code>CT_TRELLO_APP_KEY</code>).'
+        });
+    }
+
+
+    if (state.checklistSource === 'error') {
+
+        notices.push({
+            type: 'warning',
+            html:
+                '<strong>Checklisten konnten nicht geladen werden:</strong> ' +
+                escapeHtml(state.checklistError || 'Unbekannter Fehler') +
+                ' <button type="button" class="secondary-button notice-button" data-action="authorize">' +
+                'Zugriff neu erlauben</button>'
+        });
+    }
+
+
+    if (
+        unreadable &&
+        state.checklistSource === 'rest'
+    ) {
+
+        notices.push({
+            type: 'warning',
+            html:
+                'Bei <strong>' + unreadable + '</strong> Karte(n) konnten die Checklisten-Punkte ' +
+                'nicht gelesen werden. Diese Karten stehen deshalb unter „Blockiert“.'
         });
     }
 
@@ -4649,6 +4730,356 @@ function renderPromotionRows(container, items, emptyText) {
         container.appendChild(row);
     });
 }
+
+
+// ======================================================
+// CHECKLISTEN LADEN
+// ======================================================
+
+/*
+ * t.cards() liefert Checklisten oft OHNE die einzelnen Punkte
+ * (laut Trello-Doku nicht garantiert). Daher:
+ *
+ * 1. Mit Token: alle Checklisten des Boards in EINEM
+ *    REST-Aufruf holen und auf die Karten verteilen.
+ *
+ * 2. Ohne Token: Daten aus t.cards() nur verwenden, wenn die
+ *    Anzahl der Punkte zum Checklisten-Zähler der Karte passt.
+ *    Sonst gilt die Checkliste als "nicht lesbar" – niemals
+ *    fälschlich als erfüllt.
+ */
+
+function promoNeedsChecklists() {
+
+    return !!(
+        state.promo &&
+        state.promo.ranks.some(function (rank) {
+            return rank.on && rank.training;
+        })
+    );
+}
+
+
+function markUnverifiedChecklists(cards) {
+
+    cards.forEach(function (card) {
+
+        var lists =
+            card.checklists || [];
+
+
+        var loaded =
+            lists.reduce(function (sum, list) {
+
+                return sum + (
+                    Array.isArray(list.checkItems)
+                        ? list.checkItems.length
+                        : 0
+                );
+
+            }, 0);
+
+
+        var expected =
+            card.badges &&
+            typeof card.badges.checkItems === 'number'
+
+                ? card.badges.checkItems
+
+                : null;
+
+
+        if (
+            expected === null ||
+            expected !== loaded
+        ) {
+
+            lists.forEach(function (list) {
+                list.checkItems = undefined;
+            });
+        }
+    });
+}
+
+
+function getStoredToken() {
+
+    return t.get(
+        'member',
+        'private',
+        'ctRestToken',
+        null
+    )
+
+    .then(function (token) {
+
+        if (token) {
+            return token;
+        }
+
+
+        return t.getRestApi()
+            .getToken()
+            .catch(function () {
+                return null;
+            });
+
+    })
+
+    .catch(function () {
+        return null;
+    });
+}
+
+
+function clearStoredToken() {
+
+    return Promise.all([
+
+        t.remove(
+            'member',
+            'private',
+            'ctRestToken'
+        ).catch(function () {}),
+
+        Promise.resolve()
+            .then(function () {
+                return t.getRestApi().clearToken();
+            })
+            .catch(function () {})
+
+    ]);
+}
+
+
+function loadChecklists(cards) {
+
+    state.checklistError =
+        '';
+
+
+    if (!promoNeedsChecklists()) {
+
+        state.checklistSource =
+            'skip';
+
+        return Promise.resolve();
+    }
+
+
+    if (!window.CT_TRELLO_APP_KEY) {
+
+        state.checklistSource =
+            'no-key';
+
+        markUnverifiedChecklists(cards);
+
+        return Promise.resolve();
+    }
+
+
+    return getStoredToken()
+
+    .then(function (token) {
+
+        if (!token) {
+
+            state.checklistSource =
+                'unauthorized';
+
+            markUnverifiedChecklists(cards);
+
+            return;
+        }
+
+
+        var boardId =
+            t.getContext().board;
+
+
+        var url =
+            'https://api.trello.com/1/boards/' +
+            encodeURIComponent(boardId) +
+            '/checklists' +
+            '?fields=name,idCard' +
+            '&checkItems=all' +
+            '&checkItem_fields=name,state' +
+            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
+            '&token=' + encodeURIComponent(token);
+
+
+        return fetch(url)
+
+        .then(function (response) {
+
+            if (
+                response.status === 401 ||
+                response.status === 403
+            ) {
+
+                /*
+                 * Token abgelaufen / widerrufen /
+                 * kein Zugriff auf dieses Board.
+                 */
+
+                return clearStoredToken().then(function () {
+
+                    state.checklistSource =
+                        'unauthorized';
+
+                    markUnverifiedChecklists(cards);
+                });
+            }
+
+
+            if (!response.ok) {
+
+                throw new Error(
+                    'Trello-API antwortet mit HTTP ' + response.status
+                );
+            }
+
+
+            return response.json().then(function (checklists) {
+
+                var byCard =
+                    {};
+
+
+                (checklists || []).forEach(function (list) {
+
+                    if (!byCard[list.idCard]) {
+                        byCard[list.idCard] = [];
+                    }
+
+
+                    byCard[list.idCard].push({
+                        id: list.id,
+                        name: list.name,
+                        checkItems: Array.isArray(list.checkItems)
+                            ? list.checkItems
+                            : []
+                    });
+                });
+
+
+                cards.forEach(function (card) {
+
+                    card.checklists =
+                        byCard[card.id] || [];
+                });
+
+
+                state.checklistSource =
+                    'rest';
+            });
+        });
+
+    })
+
+    .catch(function (error) {
+
+        console.error(
+            'CT Dashboard Checklist Error:',
+            error
+        );
+
+
+        state.checklistSource =
+            'error';
+
+        state.checklistError =
+            error.message || String(error);
+
+
+        markUnverifiedChecklists(cards);
+    });
+}
+
+
+// ======================================================
+// AUTORISIEREN
+// ======================================================
+
+/*
+ * Muss aus einem Klick kommen, sonst blockiert
+ * der Browser das Trello-Popup.
+ */
+
+els.promoNotices.addEventListener(
+    'click',
+    function (event) {
+
+        var button =
+            event.target.closest(
+                '[data-action="authorize"]'
+            );
+
+
+        if (!button) {
+            return;
+        }
+
+
+        if (!window.CT_TRELLO_APP_KEY) {
+            return;
+        }
+
+
+        button.disabled =
+            true;
+
+        button.textContent =
+            'Warte auf Trello…';
+
+
+        t.getRestApi()
+
+        .authorize({
+            scope: 'read',
+            expiration: 'never'
+        })
+
+        .then(function (token) {
+
+            if (!token) {
+                throw new Error('Kein Token erhalten');
+            }
+
+
+            return t.set(
+                'member',
+                'private',
+                'ctRestToken',
+                token
+            );
+
+        })
+
+        .then(function () {
+
+            return loadDashboard({
+                silent: true
+            });
+
+        })
+
+        .catch(function (error) {
+
+            console.error(
+                'CT Dashboard Authorize Error:',
+                error
+            );
+
+
+            button.disabled =
+                false;
+
+            button.textContent =
+                'Abgebrochen – erneut versuchen';
+        });
+    }
+);
 
 
 // ======================================================

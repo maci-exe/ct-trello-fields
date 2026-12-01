@@ -1,3 +1,26 @@
+// ======================================================
+// TRELLO API-KEY (für Checklisten im CT Overview)
+// ======================================================
+
+/*
+ * Power-Up-Admin-Portal -> dein Power-Up -> Tab "Trello Auth"
+ * -> "Generate a new API Key" und den Key hier eintragen.
+ *
+ * Der API-Key ist nicht geheim (er identifiziert nur die App).
+ * Geheim ist der Token, den jeder Nutzer beim Klick auf
+ * "Zugriff erlauben" bekommt – der liegt nur in seinen
+ * privaten Power-Up-Daten.
+ *
+ * Unter "Allowed origins" muss die Adresse eingetragen sein,
+ * von der das Power-Up geladen wird, z. B.
+ *   https://maci-exe.github.io
+ */
+
+window.CT_TRELLO_APP_KEY = '';
+
+window.CT_TRELLO_APP_NAME = 'CT Fields';
+
+
 (function () {
 
     // =========================
