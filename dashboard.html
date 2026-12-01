@@ -1310,6 +1310,160 @@
 
         }
 
+
+        /* =========================
+           TABS
+           ========================= */
+
+        .tab-bar {
+            display: flex;
+            gap: 4px;
+            margin-bottom: 18px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .tab-button {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            margin: 0 0 -1px;
+            padding: 9px 14px;
+            border: 0;
+            border-bottom: 2px solid transparent;
+            background: transparent;
+            color: var(--muted);
+            font-weight: 650;
+            cursor: pointer;
+        }
+
+        .tab-button:hover {
+            color: var(--text);
+        }
+
+        .tab-button.active {
+            color: var(--blue);
+            border-bottom-color: var(--blue);
+        }
+
+        .tab-count {
+            min-width: 20px;
+            padding: 1px 7px;
+            border-radius: 99px;
+            background: var(--soft-gray);
+            color: var(--muted);
+            font-size: 11px;
+            font-weight: 750;
+            text-align: center;
+        }
+
+        .tab-count.has-items {
+            background: var(--soft-green);
+            color: var(--green);
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+
+
+        /* =========================
+           BEFÖRDERUNG
+           ========================= */
+
+        .promo-notice {
+            margin-bottom: 12px;
+            padding: 10px 13px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--soft-yellow);
+            color: var(--text);
+            font-size: 12px;
+            line-height: 1.45;
+        }
+
+        .promo-notice.info {
+            background: var(--soft-blue);
+        }
+
+        .promo-summary {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 14px;
+            margin-bottom: 18px;
+        }
+
+        .promo-box {
+            padding: 16px 18px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--card);
+        }
+
+        .promo-box strong {
+            display: block;
+            font-size: 30px;
+            line-height: 1;
+        }
+
+        .promo-box span {
+            display: block;
+            margin-top: 7px;
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 650;
+        }
+
+        .promo-box.ready strong {
+            color: var(--green);
+        }
+
+        .promo-box.waiting strong {
+            color: var(--yellow);
+        }
+
+        .promo-box.blocked strong {
+            color: var(--red);
+        }
+
+        .promo-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 15px;
+            align-items: center;
+            padding: 10px 11px;
+            border-radius: 7px;
+            cursor: pointer;
+        }
+
+        .promo-row:hover {
+            background: var(--card-hover);
+        }
+
+        .promo-step {
+            font-weight: 650;
+        }
+
+        .promo-missing {
+            margin-top: 3px;
+            color: var(--red);
+            font-size: 11px;
+            line-height: 1.4;
+        }
+
+
+        @media (max-width: 900px) {
+
+            .promo-row {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        @media (max-width: 520px) {
+
+            .promo-summary {
+                grid-template-columns: 1fr;
+            }
+        }
     </style>
 
 </head>
@@ -1402,6 +1556,32 @@
 
 
     <div id="dashboard">
+
+        <div class="tab-bar" role="tablist">
+
+            <button
+                type="button"
+                class="tab-button active"
+                data-tab="overview"
+                role="tab"
+            >
+                Übersicht
+            </button>
+
+            <button
+                type="button"
+                class="tab-button"
+                data-tab="promo"
+                role="tab"
+            >
+                Beförderung möglich
+                <span id="promoTabCount" class="tab-count">0</span>
+            </button>
+
+        </div>
+
+
+        <div id="overviewView">
 
 
         <div class="stats">
@@ -1748,8 +1928,98 @@
 
         </div>
 
-    </div>
+        </div>
 
+
+        <div id="promoView" hidden>
+
+            <div id="promoNotices"></div>
+
+
+            <div class="promo-summary">
+
+                <div class="promo-box ready">
+                    <strong id="promoReadyCount">0</strong>
+                    <span>Beförderung möglich</span>
+                </div>
+
+                <div class="promo-box waiting">
+                    <strong id="promoWaitingCount">0</strong>
+                    <span>Nur Wartezeit offen</span>
+                </div>
+
+                <div class="promo-box blocked">
+                    <strong id="promoBlockedCount">0</strong>
+                    <span>Blockiert</span>
+                </div>
+
+            </div>
+
+
+            <div class="main-grid">
+
+                <section class="panel full">
+
+                    <div class="panel-head">
+
+                        <div>
+                            <h2>Beförderung möglich</h2>
+                            <p>Alle Kriterien erfüllt</p>
+                        </div>
+
+                        <button
+                            id="copyPromoButton"
+                            class="secondary-button"
+                            type="button"
+                        >
+                            Liste kopieren
+                        </button>
+
+                    </div>
+
+                    <div class="panel-body">
+                        <div id="promoReadyRows" class="rows"></div>
+                    </div>
+
+                </section>
+
+
+                <section class="panel full">
+
+                    <div class="panel-head">
+                        <div>
+                            <h2>Nur Wartezeit offen</h2>
+                            <p>Alles erfüllt, Mindestzeit seit der letzten Beförderung noch nicht erreicht</p>
+                        </div>
+                    </div>
+
+                    <div class="panel-body">
+                        <div id="promoWaitingRows" class="rows"></div>
+                    </div>
+
+                </section>
+
+
+                <section class="panel full">
+
+                    <div class="panel-head">
+                        <div>
+                            <h2>Blockiert</h2>
+                            <p>Mindestens ein Kriterium nicht erfüllt – sortiert nach Anzahl offener Punkte</p>
+                        </div>
+                    </div>
+
+                    <div class="panel-body">
+                        <div id="promoBlockedRows" class="rows"></div>
+                    </div>
+
+                </section>
+
+            </div>
+
+        </div>
+
+    </div>
 </div>
 
 
