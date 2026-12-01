@@ -3,23 +3,23 @@ window.TrelloPowerUp.initialize({
     // ==================================================
     // BOARD BUTTONS
     // ==================================================
-
     'board-buttons': function (t) {
-
         return [
-
             {
                 text: 'CT Overview',
                 condition: 'edit',
 
                 callback: function (t) {
-
                     return t.modal({
                         title: 'CT Overview',
-                        url: t.signUrl('./dashboard.html'),
+                        url: t.signUrl(
+                            './dashboard.html',
+                            {
+                                v: String(Date.now())
+                            }
+                        ),
                         fullscreen: true
                     });
-
                 }
             },
 
@@ -28,55 +28,47 @@ window.TrelloPowerUp.initialize({
                 condition: 'admin',
 
                 callback: function (t) {
-
                     return t.modal({
                         title: 'CT Fields – Einstellungen',
                         url: t.signUrl('./settings.html'),
                         height: 720,
                         fullscreen: false
                     });
-
                 }
             }
-
         ];
-
     },
 
 
     // ==================================================
     // CT FIELDS IN DER GEÖFFNETEN KARTE
     // ==================================================
-
     'card-back-section': function (t) {
-
         return {
-
             title: 'CT Fields',
 
             icon:
                 t.signUrl('./icon.svg'),
 
             content: {
-
                 type: 'iframe',
 
-                url:
-                    t.signUrl('./fields.html'),
+                url: t.signUrl(
+                    './fields.html',
+                    {
+                        v: String(Date.now())
+                    }
+                ),
 
                 height: 350
-
             }
-
         };
-
     },
 
 
     // ==================================================
     // BADGES AUF DER KARTENVORDERSEITE
     // ==================================================
-
     'card-badges': function (t) {
 
         return Promise.all([
@@ -120,14 +112,17 @@ window.TrelloPowerUp.initialize({
                     : '';
 
 
-            var badges = [];
+            var badges =
+                [];
 
 
             // ==================================================
-            // NORMALE CT FIELDS
+            // NORMALE FELDER
             // ==================================================
-
-            (schema.fields || []).forEach(
+            (
+                schema.fields ||
+                []
+            ).forEach(
                 function (field) {
 
                     var value =
@@ -162,7 +157,6 @@ window.TrelloPowerUp.initialize({
 
 
                     badges.push({
-
                         text:
                             field.label +
                             ': ' +
@@ -173,7 +167,6 @@ window.TrelloPowerUp.initialize({
                                 field,
                                 value
                             )
-
                     });
 
                 }
@@ -183,7 +176,6 @@ window.TrelloPowerUp.initialize({
             // ==================================================
             // PLAUSIBILITÄT
             // ==================================================
-
             if (
                 hasPlausibilityError(
                     schema,
@@ -193,13 +185,11 @@ window.TrelloPowerUp.initialize({
             ) {
 
                 badges.push({
-
                     text:
                         '⚠ Plausibilitätsfehler',
 
                     color:
                         'yellow'
-
                 });
 
             }
@@ -218,7 +208,6 @@ window.TrelloPowerUp.initialize({
             return [];
 
         });
-
     }
 
 });
@@ -312,66 +301,26 @@ function hasPlausibilityError(
     listName
 ) {
 
-    // ==================================================
-    // RANG -> POSITION
-    // ==================================================
-
-    var positionRules = {
-
-        // Mannschaftsebene
-
-        'private-first-class':
-            'mannschaft',
-
-        'lance-corporal':
-            'mannschaft',
-
-        'corporal':
-            'mannschaft',
-
-
-        // Unteroffiziersebene
-
-        'sergeant':
-            'unteroffizierebene',
-
-        'staff-sergeant':
-            'unteroffizierebene',
-
-        'sergeant-major':
-            'unteroffizierebene',
-
-
-        // Führungsebene
-
-        'lieutenant':
-            'fuehrungsebene',
-
-        'first-lieutenant':
-            'fuehrungsebene',
-
-
-        // Hohe Führungsebene
-
-        'captain':
-            'hohe-fuehrungsebene',
-
-        'major':
-            'hohe-fuehrungsebene',
-
-        'commander':
-            'hohe-fuehrungsebene'
-
-    };
+    var normalizedList =
+        normalizeListName(
+            listName
+        );
 
 
     // ==================================================
-    // TRELLO-LISTE -> RANG
+    // LISTE -> ERWARTETER RANG
     // ==================================================
+
+    /*
+     * Plausibilitätsprüfung läuft NUR
+     * in diesen Spalten.
+     *
+     * Interessenten = Private First Class.
+     */
 
     var listRules = {
 
-        'private first class':
+        'interessenten':
             'private-first-class',
 
         'lance corporal':
@@ -407,6 +356,68 @@ function hasPlausibilityError(
     };
 
 
+    /*
+     * Außerhalb der relevanten Spalten:
+     * überhaupt kein Plausibilitätscheck.
+     */
+
+    if (
+        !listRules[
+            normalizedList
+        ]
+    ) {
+
+        return false;
+
+    }
+
+
+    // ==================================================
+    // RANG -> POSITION
+    // ==================================================
+
+    /*
+     * Private First Class steht bewusst
+     * NICHT hier.
+     *
+     * PFC hat keine Positionsebene.
+     */
+
+    var positionRules = {
+
+        'lance-corporal':
+            'mannschaft',
+
+        'corporal':
+            'mannschaft',
+
+        'sergeant':
+            'unteroffizierebene',
+
+        'staff-sergeant':
+            'unteroffizierebene',
+
+        'sergeant-major':
+            'unteroffizierebene',
+
+        'lieutenant':
+            'fuehrungsebene',
+
+        'first-lieutenant':
+            'fuehrungsebene',
+
+        'captain':
+            'hohe-fuehrungsebene',
+
+        'major':
+            'hohe-fuehrungsebene',
+
+        'commander':
+            'hohe-fuehrungsebene'
+
+    };
+
+
     var rankField =
         getField(
             schema,
@@ -435,7 +446,11 @@ function hasPlausibilityError(
         );
 
 
-    // Kein Rang = kein Plausibilitätsfehler
+    /*
+     * Fehlender Rang:
+     * unvollständig, aber kein
+     * Plausibilitätsfehler.
+     */
 
     if (!rank) {
 
@@ -444,9 +459,25 @@ function hasPlausibilityError(
     }
 
 
-    // Andere/custom Ränge nicht prüfen
+    /*
+     * Nur unsere bekannten Ränge prüfen.
+     *
+     * High General / Custom-Ränge usw.
+     * werden ignoriert.
+     */
 
-    if (!positionRules[rank]) {
+    var isKnownRank =
+        rank ===
+        'private-first-class'
+
+        ||
+
+        !!positionRules[
+            rank
+        ];
+
+
+    if (!isKnownRank) {
 
         return false;
 
@@ -454,10 +485,39 @@ function hasPlausibilityError(
 
 
     // ==================================================
-    // 1. RANG <-> POSITION
+    // 1. LISTE <-> RANG
     // ==================================================
 
-    if (positionField) {
+    if (
+        rank !==
+        listRules[
+            normalizedList
+        ]
+    ) {
+
+        return true;
+
+    }
+
+
+    // ==================================================
+    // 2. RANG <-> POSITION
+    // ==================================================
+
+    /*
+     * Private First Class wird hier
+     * bewusst übersprungen.
+     */
+
+    if (
+        positionRules[
+            rank
+        ]
+
+        &&
+
+        positionField
+    ) {
 
         var position =
             ctNormalizeValue(
@@ -468,34 +528,14 @@ function hasPlausibilityError(
 
         if (
             position !==
-            positionRules[rank]
+            positionRules[
+                rank
+            ]
         ) {
 
             return true;
 
         }
-
-    }
-
-
-    // ==================================================
-    // 2. LISTE <-> RANG
-    // ==================================================
-
-    var expectedRank =
-        listRules[
-            normalizeListName(
-                listName
-            )
-        ];
-
-
-    if (
-        expectedRank &&
-        rank !== expectedRank
-    ) {
-
-        return true;
 
     }
 
@@ -518,12 +558,14 @@ function formatDate(dateString) {
 
 
     var parts =
-        String(dateString)
-            .split('-');
+        String(
+            dateString
+        ).split('-');
 
 
     if (
-        parts.length !== 3
+        parts.length !==
+        3
     ) {
 
         return dateString;
