@@ -3,12 +3,12 @@ var t =
 
 
 // ======================================================
-// ÜBERWACHTE RANGLISTEN
+// ÜBERWACHTE SPALTEN
 // ======================================================
 
 var MONITORED_LISTS = [
 
-    'private first class',
+    'interessenten',
 
     'lance corporal',
 
@@ -34,27 +34,39 @@ var MONITORED_LISTS = [
 
 
 // ======================================================
-// MITGLIEDER-LISTEN
+// MITGLIEDER-SPALTEN
 // ======================================================
 
 /*
- * Private First Class wird überall ausgewertet,
- * zählt aber NICHT zu "Mitglieder gesamt".
+ * Interessenten zählt nicht.
  *
- * Commander wird ganz normal mitgezählt.
+ * Commander zählt für die Mitglieder-KPI
+ * maximal einmal.
  */
 
-var MEMBER_LISTS =
-    MONITORED_LISTS.filter(
-        function (name) {
+var MEMBER_LISTS = [
 
-            return (
-                name !==
-                'private first class'
-            );
+    'lance corporal',
 
-        }
-    );
+    'corporal',
+
+    'sergeant',
+
+    'staff sergeant',
+
+    'sergeant major',
+
+    'lieutenant',
+
+    'first lieutenant',
+
+    'captain',
+
+    'major',
+
+    'commander'
+
+];
 
 
 var AUTO_REFRESH_MS =
@@ -292,7 +304,8 @@ function getField(
         function (field) {
 
             return (
-                field.id === id
+                field.id ===
+                id
             );
 
         }
@@ -308,20 +321,24 @@ function hasValue(value) {
 
     return (
 
-        value !== null &&
+        value !== null
 
-        value !== undefined &&
+        &&
 
-        String(value)
-            .trim()
-            .length > 0
+        value !== undefined
+
+        &&
+
+        String(
+            value
+        ).trim().length > 0
 
     );
 }
 
 
 // ======================================================
-// HTML
+// HTML ESCAPE
 // ======================================================
 
 function escapeHtml(value) {
@@ -369,12 +386,14 @@ function parseDate(value) {
 
 
     var parts =
-        String(value)
-            .split('-');
+        String(
+            value
+        ).split('-');
 
 
     if (
-        parts.length !== 3
+        parts.length !==
+        3
     ) {
 
         return null;
@@ -451,12 +470,14 @@ function formatDate(value) {
 
 
     var parts =
-        String(value)
-            .split('-');
+        String(
+            value
+        ).split('-');
 
 
     if (
-        parts.length !== 3
+        parts.length !==
+        3
     ) {
 
         return value;
@@ -533,14 +554,11 @@ function getTestStatus(value) {
         );
 
 
-    // Bereits abgelaufen
-
     if (
         difference < 0
     ) {
 
         return {
-
             id:
                 'expired',
 
@@ -549,20 +567,17 @@ function getTestStatus(value) {
 
             days:
                 difference
-
         };
 
     }
 
 
-    // Heute bis einschließlich 3 Tage
-
     if (
-        difference <= 3
+        difference <=
+        3
     ) {
 
         return {
-
             id:
                 'soon',
 
@@ -571,14 +586,12 @@ function getTestStatus(value) {
 
             days:
                 difference
-
         };
 
     }
 
 
     return {
-
         id:
             'running',
 
@@ -587,7 +600,6 @@ function getTestStatus(value) {
 
         days:
             difference
-
     };
 }
 
@@ -631,8 +643,15 @@ function getCtColorHex(color) {
 
 
     return (
-        colors[color] ||
-        colors['light-gray']
+        colors[
+            color
+        ]
+
+        ||
+
+        colors[
+            'light-gray'
+        ]
     );
 }
 
@@ -643,8 +662,41 @@ function getCtColorHex(color) {
 
 function getMissingFields(
     schema,
-    values
+    values,
+    listName
 ) {
+
+    var rankField =
+        getField(
+            schema,
+            'rank'
+        );
+
+
+    var rank =
+        rankField
+
+            ? ctNormalizeValue(
+                rankField,
+                values.rank || ''
+            )
+
+            : '';
+
+
+    var normalizedList =
+        normalizeListName(
+            listName
+        );
+
+
+    /*
+     * Immer Pflicht:
+     *
+     * Rang
+     * Letzte Beförderung
+     * ID
+     */
 
     var required = [
 
@@ -654,14 +706,6 @@ function getMissingFields(
 
             fallback:
                 'Rang'
-        },
-
-        {
-            id:
-                'position',
-
-            fallback:
-                'Position'
         },
 
         {
@@ -681,6 +725,47 @@ function getMissingFields(
         }
 
     ];
+
+
+    /*
+     * Position ist normalerweise Pflicht.
+     *
+     * Ausnahme:
+     * Interessenten / Private First Class.
+     */
+
+    var isPfc = (
+
+        rank ===
+        'private-first-class'
+
+        ||
+
+        normalizedList ===
+        'interessenten'
+
+    );
+
+
+    if (!isPfc) {
+
+        required.splice(
+
+            1,
+
+            0,
+
+            {
+                id:
+                    'position',
+
+                fallback:
+                    'Position'
+            }
+
+        );
+
+    }
 
 
     var missing =
@@ -713,7 +798,9 @@ function getMissingFields(
             missing.push(
 
                 field
+
                     ? field.label
+
                     : requiredField.fallback
 
             );
@@ -736,49 +823,10 @@ function getPlausibilityIssues(
     listName
 ) {
 
-    // ==================================================
-    // RANG -> POSITION
-    // ==================================================
-
-    var positionRules = {
-
-        'private-first-class':
-            'mannschaft',
-
-        'lance-corporal':
-            'mannschaft',
-
-        'corporal':
-            'mannschaft',
-
-
-        'sergeant':
-            'unteroffizierebene',
-
-        'staff-sergeant':
-            'unteroffizierebene',
-
-        'sergeant-major':
-            'unteroffizierebene',
-
-
-        'lieutenant':
-            'fuehrungsebene',
-
-        'first-lieutenant':
-            'fuehrungsebene',
-
-
-        'captain':
-            'hohe-fuehrungsebene',
-
-        'major':
-            'hohe-fuehrungsebene',
-
-        'commander':
-            'hohe-fuehrungsebene'
-
-    };
+    var normalizedList =
+        normalizeListName(
+            listName
+        );
 
 
     // ==================================================
@@ -787,7 +835,7 @@ function getPlausibilityIssues(
 
     var listRules = {
 
-        'private first class':
+        'interessenten':
             'private-first-class',
 
         'lance corporal':
@@ -819,6 +867,65 @@ function getPlausibilityIssues(
 
         'commander':
             'commander'
+
+    };
+
+
+    /*
+     * Außerhalb Interessenten -> Commander
+     * keinerlei Plausibilitätscheck.
+     */
+
+    if (
+        !listRules[
+            normalizedList
+        ]
+    ) {
+
+        return [];
+
+    }
+
+
+    // ==================================================
+    // RANG -> POSITION
+    // ==================================================
+
+    /*
+     * PFC hat keine Positionsebene.
+     */
+
+    var positionRules = {
+
+        'lance-corporal':
+            'mannschaft',
+
+        'corporal':
+            'mannschaft',
+
+        'sergeant':
+            'unteroffizierebene',
+
+        'staff-sergeant':
+            'unteroffizierebene',
+
+        'sergeant-major':
+            'unteroffizierebene',
+
+        'lieutenant':
+            'fuehrungsebene',
+
+        'first-lieutenant':
+            'fuehrungsebene',
+
+        'captain':
+            'hohe-fuehrungsebene',
+
+        'major':
+            'hohe-fuehrungsebene',
+
+        'commander':
+            'hohe-fuehrungsebene'
 
     };
 
@@ -856,16 +963,66 @@ function getPlausibilityIssues(
 
 
     /*
-     * Kein Rang oder ein custom Rang:
-     * keine Plausibilitätsprüfung.
+     * Fehlender Rang = unvollständig,
+     * aber kein Plausibilitätsfehler.
      */
 
-    if (
-        !rank ||
-        !positionRules[rank]
-    ) {
+    if (!rank) {
 
         return issues;
+
+    }
+
+
+    /*
+     * Custom / High General usw.
+     * ignorieren.
+     */
+
+    var isKnownRank =
+        rank ===
+        'private-first-class'
+
+        ||
+
+        !!positionRules[
+            rank
+        ];
+
+
+    if (!isKnownRank) {
+
+        return issues;
+
+    }
+
+
+    // ==================================================
+    // LISTE <-> RANG
+    // ==================================================
+
+    if (
+        rank !==
+        listRules[
+            normalizedList
+        ]
+    ) {
+
+        issues.push({
+
+            kind:
+                'list-rank',
+
+            text:
+                'Plausibilität: Liste ↔ Rang',
+
+            severity:
+                'warning',
+
+            priority:
+                75
+
+        });
 
     }
 
@@ -874,7 +1031,19 @@ function getPlausibilityIssues(
     // RANG <-> POSITION
     // ==================================================
 
-    if (positionField) {
+    /*
+     * PFC wird übersprungen.
+     */
+
+    if (
+        positionRules[
+            rank
+        ]
+
+        &&
+
+        positionField
+    ) {
 
         var position =
             ctNormalizeValue(
@@ -885,7 +1054,9 @@ function getPlausibilityIssues(
 
         if (
             position !==
-            positionRules[rank]
+            positionRules[
+                rank
+            ]
         ) {
 
             issues.push({
@@ -905,42 +1076,6 @@ function getPlausibilityIssues(
             });
 
         }
-
-    }
-
-
-    // ==================================================
-    // LISTE <-> RANG
-    // ==================================================
-
-    var expectedRank =
-        listRules[
-            normalizeListName(
-                listName
-            )
-        ];
-
-
-    if (
-        expectedRank &&
-        rank !== expectedRank
-    ) {
-
-        issues.push({
-
-            kind:
-                'list-rank',
-
-            text:
-                'Plausibilität: Liste ↔ Rang',
-
-            severity:
-                'warning',
-
-            priority:
-                75
-
-        });
 
     }
 
@@ -1023,7 +1158,10 @@ function analyze(
     );
 
 
-    // Nur Karten aus unseren Ranglisten
+    /*
+     * Nur Interessenten bis Commander
+     * werden im Overview ausgewertet.
+     */
 
     var relevantCards =
         cards.filter(
@@ -1037,7 +1175,9 @@ function analyze(
 
                 return (
 
-                    list &&
+                    list
+
+                    &&
 
                     MONITORED_LISTS.indexOf(
                         list.normalized
@@ -1104,7 +1244,7 @@ function analyze(
 
 
 // ======================================================
-// RESULT
+// RESULT ERSTELLEN
 // ======================================================
 
 function buildResult(
@@ -1182,6 +1322,24 @@ function buildResult(
         {};
 
 
+    /*
+     * Commander darf bei der Mitgliederzahl
+     * nur einmal zählen.
+     */
+
+    var commanderAlreadyCounted =
+        false;
+
+
+    /*
+     * Commander darf auch in der
+     * Rangverteilung nur einmal zählen.
+     */
+
+    var commanderRankAlreadyCounted =
+        false;
+
+
     // ==================================================
     // RÄNGE INITIALISIEREN
     // ==================================================
@@ -1193,6 +1351,42 @@ function buildResult(
             []
         ).forEach(
             function (option) {
+
+                var optionId =
+                    String(
+                        option.id || ''
+                    )
+                    .trim()
+                    .toLowerCase();
+
+
+                var optionLabel =
+                    String(
+                        option.label || ''
+                    )
+                    .trim()
+                    .toLowerCase();
+
+
+                /*
+                 * High General wird im Dashboard
+                 * komplett ausgeblendet.
+                 */
+
+                if (
+                    optionId ===
+                    'high-general'
+
+                    ||
+
+                    optionLabel ===
+                    'high general'
+                ) {
+
+                    return;
+
+                }
+
 
                 rankMap[
                     option.id
@@ -1255,7 +1449,7 @@ function buildResult(
 
 
     // ==================================================
-    // KARTEN DURCHGEHEN
+    // KARTEN AUSWERTEN
     // ==================================================
 
     sourceItems.forEach(
@@ -1273,13 +1467,6 @@ function buildResult(
                 source.list.normalized;
 
 
-            /*
-             * PFC = false
-             *
-             * Alle anderen überwachten Listen,
-             * inklusive Commander = true.
-             */
-
             var isMember =
                 MEMBER_LISTS.indexOf(
                     listName
@@ -1289,7 +1476,8 @@ function buildResult(
             var missing =
                 getMissingFields(
                     schema,
-                    values
+                    values,
+                    listName
                 );
 
 
@@ -1305,9 +1493,11 @@ function buildResult(
                 hasValue(
                     values.testUntil
                 )
+
                     ? getTestStatus(
                         values.testUntil
                     )
+
                     : null;
 
 
@@ -1315,9 +1505,11 @@ function buildResult(
                 hasValue(
                     values.ctId
                 )
+
                     ? String(
                         values.ctId
                     ).trim()
+
                     : '';
 
 
@@ -1390,9 +1582,41 @@ function buildResult(
             // MITGLIEDER GESAMT
             // ==================================================
 
+            /*
+             * Interessenten:
+             * 0
+             *
+             * Lance Corporal bis Major:
+             * jede Karte zählt
+             *
+             * Commander:
+             * maximal 1
+             */
+
             if (isMember) {
 
-                result.memberCount++;
+                if (
+                    listName ===
+                    'commander'
+                ) {
+
+                    if (
+                        !commanderAlreadyCounted
+                    ) {
+
+                        result.memberCount++;
+
+
+                        commanderAlreadyCounted =
+                            true;
+
+                    }
+
+                } else {
+
+                    result.memberCount++;
+
+                }
 
             }
 
@@ -1402,15 +1626,46 @@ function buildResult(
             // ==================================================
 
             if (
-                rankId &&
+                rankId
+
+                &&
+
                 rankMap[
                     rankId
                 ]
             ) {
 
-                rankMap[
-                    rankId
-                ].count++;
+                /*
+                 * Commander ebenfalls
+                 * maximal einmal anzeigen.
+                 */
+
+                if (
+                    rankId ===
+                    'commander'
+                ) {
+
+                    if (
+                        !commanderRankAlreadyCounted
+                    ) {
+
+                        rankMap[
+                            rankId
+                        ].count++;
+
+
+                        commanderRankAlreadyCounted =
+                            true;
+
+                    }
+
+                } else {
+
+                    rankMap[
+                        rankId
+                    ].count++;
+
+                }
 
             }
 
@@ -1420,7 +1675,10 @@ function buildResult(
             // ==================================================
 
             if (
-                unitId &&
+                unitId
+
+                &&
+
                 unitMap[
                     unitId
                 ]
@@ -1438,7 +1696,8 @@ function buildResult(
             // ==================================================
 
             if (
-                missing.length > 0
+                missing.length >
+                0
             ) {
 
                 result.incompleteCount++;
@@ -1504,14 +1763,6 @@ function buildResult(
                     values.testUntil
                 )
             ) {
-
-                /*
-                 * Jede gesetzte Testzeit zählt:
-                 *
-                 * läuft
-                 * bald ablaufend
-                 * abgelaufen
-                 */
 
                 result.testCount++;
 
@@ -1675,11 +1926,14 @@ function buildResult(
         function (key) {
 
             var group =
-                ids[key];
+                ids[
+                    key
+                ];
 
 
             if (
-                group.items.length <= 1
+                group.items.length <=
+                1
             ) {
 
                 return;
@@ -1744,17 +1998,6 @@ function buildResult(
             }
         );
 
-
-    /*
-     * Priorität:
-     *
-     * 100 = Doppelte ID
-     * 90  = Testzeit abgelaufen
-     * 75  = Liste ↔ Rang
-     * 70  = Rang ↔ Position
-     * 60  = Testzeit läuft bald ab
-     * 20  = Pflichtfeld fehlt
-     */
 
     result.issues.sort(
         function (
@@ -1823,7 +2066,8 @@ function buildResult(
             if (
                 weights[
                     a.status.id
-                ] !==
+                ]
+                !==
                 weights[
                     b.status.id
                 ]
@@ -1922,8 +2166,12 @@ function buildResult(
 function getItemPriority(item) {
 
     if (
-        !item.problems ||
-        item.problems.length === 0
+        !item.problems
+
+        ||
+
+        item.problems.length ===
+        0
     ) {
 
         return 0;
@@ -2063,7 +2311,9 @@ function matchesFilter(item) {
 
 function getFilteredItems() {
 
-    if (!state.result) {
+    if (
+        !state.result
+    ) {
 
         return [];
 
@@ -2188,7 +2438,9 @@ function renderDistribution(
         '';
 
 
-    if (!items.length) {
+    if (
+        !items.length
+    ) {
 
         container.innerHTML =
 
@@ -2217,9 +2469,7 @@ function renderDistribution(
                     return item.count;
 
                 }
-            )
-
-            .concat(
+            ).concat(
                 [1]
             )
 
@@ -2248,46 +2498,35 @@ function renderDistribution(
 
             row.innerHTML =
 
-                '<div ' +
+                '<div class="distribution-name" title="' +
 
-                    'class="distribution-name" ' +
-
-                    'title="' +
                     escapeHtml(
                         item.label
                     ) +
-                    '">' +
+
+                '">' +
 
                     escapeHtml(
                         item.label
                     ) +
 
                 '</div>' +
-
 
                 '<div class="distribution-track">' +
 
-                    '<div ' +
+                    '<div class="distribution-fill" style="width:' +
 
-                        'class="distribution-fill" ' +
+                        width +
 
-                        'style="' +
+                        '%;background:' +
 
-                            'width:' +
-                            width +
-                            '%;' +
+                        getCtColorHex(
+                            item.color
+                        ) +
 
-                            'background:' +
-                            getCtColorHex(
-                                item.color
-                            ) +
-
-                        '">' +
-
-                    '</div>' +
+                    '"></div>' +
 
                 '</div>' +
-
 
                 '<div class="distribution-count">' +
 
@@ -2311,7 +2550,9 @@ function renderDistribution(
 
 function renderFilteredViews() {
 
-    if (!state.result) {
+    if (
+        !state.result
+    ) {
 
         return;
 
@@ -2319,6 +2560,7 @@ function renderFilteredViews() {
 
 
     updateKpiState();
+
 
     updateFilterInfo();
 
@@ -2432,27 +2674,35 @@ function updateFilterInfo() {
     ) {
 
         parts.push(
+
             'Filter: ' +
             labels[
                 state.filter
             ]
+
         );
 
     }
 
 
-    if (state.search) {
+    if (
+        state.search
+    ) {
 
         parts.push(
+
             'Suche: „' +
             state.search +
             '“'
+
         );
 
     }
 
 
-    if (!parts.length) {
+    if (
+        !parts.length
+    ) {
 
         els.filterInfo.classList.remove(
             'visible'
@@ -2512,11 +2762,15 @@ function renderFilteredCards(items) {
 
     els.filteredPanel.style.display =
         shouldShow
+
             ? 'block'
+
             : 'none';
 
 
-    if (!shouldShow) {
+    if (
+        !shouldShow
+    ) {
 
         return;
 
@@ -2524,9 +2778,10 @@ function renderFilteredCards(items) {
 
 
     els.filteredTitle.textContent =
-
         state.search
+
             ? 'Such-/Filterergebnisse'
+
             : 'Gefilterte Karten';
 
 
@@ -2534,15 +2789,12 @@ function renderFilteredCards(items) {
         '';
 
 
-    if (!items.length) {
+    if (
+        !items.length
+    ) {
 
         els.filteredRows.innerHTML =
-
-            '<div class="empty">' +
-
-                'Keine passenden Karten gefunden.' +
-
-            '</div>';
+            '<div class="empty">Keine passenden Karten gefunden.</div>';
 
 
         return;
@@ -2567,7 +2819,9 @@ function renderFilteredCards(items) {
                 [];
 
 
-            if (item.ctId) {
+            if (
+                item.ctId
+            ) {
 
                 meta.push(
                     'ID ' +
@@ -2606,12 +2860,7 @@ function renderFilteredCards(items) {
 
                 '</div>' +
 
-
-                '<span class="open-hint">' +
-
-                    'Öffnen ›' +
-
-                '</span>';
+                '<span class="open-hint">Öffnen ›</span>';
 
 
             row.addEventListener(
@@ -2645,15 +2894,12 @@ function renderTests(tests) {
         '';
 
 
-    if (!tests.length) {
+    if (
+        !tests.length
+    ) {
 
         els.testRows.innerHTML =
-
-            '<div class="empty">' +
-
-                'Keine passenden Testzeiten.' +
-
-            '</div>';
+            '<div class="empty">Keine passenden Testzeiten.</div>';
 
 
         return;
@@ -2724,9 +2970,10 @@ function renderTests(tests) {
 
                 '</div>' +
 
-
                 '<span class="badge ' +
+
                     badgeClass +
+
                 '">' +
 
                     escapeHtml(
@@ -2798,18 +3045,16 @@ function renderIssues(issues) {
 
 
     els.copyIssuesButton.disabled =
-        issues.length === 0;
+        issues.length ===
+        0;
 
 
-    if (!issues.length) {
+    if (
+        !issues.length
+    ) {
 
         els.issueRows.innerHTML =
-
-            '<div class="empty">' +
-
-                '✓ Keine passenden Auffälligkeiten gefunden.' +
-
-            '</div>';
+            '<div class="empty">✓ Keine passenden Auffälligkeiten gefunden.</div>';
 
 
         return;
@@ -2867,15 +3112,15 @@ function renderIssues(issues) {
 
                             '<span class="issue ' +
 
-                                getIssueClass(
-                                    problem
-                                ) +
+                            getIssueClass(
+                                problem
+                            ) +
 
                             '">' +
 
-                                escapeHtml(
-                                    problem.text
-                                ) +
+                            escapeHtml(
+                                problem.text
+                            ) +
 
                             '</span>'
 
@@ -2922,7 +3167,6 @@ function renderIssues(issues) {
 
                 '</div>' +
 
-
                 '<div class="issue-tags">' +
 
                     tags +
@@ -2965,7 +3209,9 @@ function renderDuplicates(
 
 
     var visibleGroups =
-        groups.map(
+        groups
+
+        .map(
             function (group) {
 
                 return {
@@ -3001,15 +3247,12 @@ function renderDuplicates(
         );
 
 
-    if (!visibleGroups.length) {
+    if (
+        !visibleGroups.length
+    ) {
 
         els.duplicateRows.innerHTML =
-
-            '<div class="empty">' +
-
-                '✓ Keine passenden doppelten IDs gefunden.' +
-
-            '</div>';
+            '<div class="empty">✓ Keine passenden doppelten IDs gefunden.</div>';
 
 
         return;
@@ -3106,7 +3349,9 @@ function renderDuplicates(
 
 function getVisibleIssues() {
 
-    if (!state.result) {
+    if (
+        !state.result
+    ) {
 
         return [];
 
@@ -3187,63 +3432,62 @@ function buildDiscordIssueText(issues) {
 
             item.problems
 
-                .slice()
+            .slice()
 
-                .sort(
-                    function (
-                        a,
-                        b
-                    ) {
+            .sort(
+                function (
+                    a,
+                    b
+                ) {
 
-                        return (
+                    return (
 
-                            (
-                                b.priority ||
-                                0
-                            )
+                        (
+                            b.priority ||
+                            0
+                        )
 
-                            -
+                        -
 
-                            (
-                                a.priority ||
-                                0
-                            )
+                        (
+                            a.priority ||
+                            0
+                        )
 
-                        );
+                    );
 
-                    }
-                )
+                }
+            )
 
-                .forEach(
-                    function (problem) {
+            .forEach(
+                function (problem) {
 
-                        var symbol =
+                    var symbol =
+                        problem.severity ===
+                        'error'
 
-                            problem.severity ===
-                            'error'
+                            ? '🔴'
 
-                                ? '🔴'
+                            : (
+                                problem.severity ===
+                                'warning'
 
-                                : (
-                                    problem.severity ===
-                                    'warning'
+                                    ? '⚠️'
 
-                                        ? '⚠️'
-
-                                        : '•'
-                                );
+                                    : '•'
+                            );
 
 
-                        lines.push(
+                    lines.push(
 
-                            symbol +
-                            ' ' +
-                            problem.text
+                        symbol +
+                        ' ' +
+                        problem.text
 
-                        );
+                    );
 
-                    }
-                );
+                }
+            );
 
 
             lines.push(
@@ -3267,7 +3511,10 @@ function buildDiscordIssueText(issues) {
 function copyText(text) {
 
     if (
-        navigator.clipboard &&
+        navigator.clipboard
+
+        &&
+
         navigator.clipboard.writeText
     ) {
 
@@ -3311,6 +3558,7 @@ function copyText(text) {
 
                 textarea.focus();
 
+
                 textarea.select();
 
 
@@ -3349,10 +3597,6 @@ function copyText(text) {
 }
 
 
-// ======================================================
-// COPY BUTTON
-// ======================================================
-
 function flashCopyButton(text) {
 
     var original =
@@ -3382,7 +3626,8 @@ function flashCopyButton(text) {
 function loadDashboard(options) {
 
     options =
-        options || {};
+        options ||
+        {};
 
 
     if (
@@ -3407,7 +3652,10 @@ function loadDashboard(options) {
 
 
     if (
-        !options.silent ||
+        !options.silent
+
+        ||
+
         !state.result
     ) {
 
@@ -3613,15 +3861,17 @@ function updateAutoRefreshInfo() {
 
 
     if (
-        seconds <= 0 &&
+        seconds <=
+        0
+
+        &&
+
         !state.loading
     ) {
 
         loadDashboard({
-
             silent:
                 true
-
         });
 
     }
@@ -3629,7 +3879,7 @@ function updateAutoRefreshInfo() {
 
 
 // ======================================================
-// MANUELL REFRESH
+// EVENTS
 // ======================================================
 
 els.refreshButton.addEventListener(
@@ -3637,19 +3887,13 @@ els.refreshButton.addEventListener(
     function () {
 
         loadDashboard({
-
             silent:
                 !!state.result
-
         });
 
     }
 );
 
-
-// ======================================================
-// SUCHE
-// ======================================================
 
 els.searchInput.addEventListener(
     'input',
@@ -3661,9 +3905,10 @@ els.searchInput.addEventListener(
 
 
         els.clearSearchButton.style.visibility =
-
             state.search
+
                 ? 'visible'
+
                 : 'hidden';
 
 
@@ -3698,10 +3943,6 @@ els.clearSearchButton.addEventListener(
 );
 
 
-// ======================================================
-// KPI KLICK
-// ======================================================
-
 document.querySelectorAll(
     '.stat-card[data-filter]'
 ).forEach(
@@ -3718,7 +3959,6 @@ document.querySelectorAll(
 
 
                 state.filter =
-
                     state.filter ===
                     selected
 
@@ -3761,10 +4001,6 @@ document.querySelectorAll(
 );
 
 
-// ======================================================
-// AUFFÄLLIGKEITEN KOPIEREN
-// ======================================================
-
 els.copyIssuesButton.addEventListener(
     'click',
     function () {
@@ -3773,7 +4009,9 @@ els.copyIssuesButton.addEventListener(
             getVisibleIssues();
 
 
-        if (!issues.length) {
+        if (
+            !issues.length
+        ) {
 
             return;
 
@@ -3781,11 +4019,9 @@ els.copyIssuesButton.addEventListener(
 
 
         copyText(
-
             buildDiscordIssueText(
                 issues
             )
-
         )
 
         .then(
