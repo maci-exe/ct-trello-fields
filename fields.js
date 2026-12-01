@@ -28,17 +28,28 @@ var status =
 // STATE
 // ======================================================
 
-var schema = null;
+var schema =
+    null;
 
-var storedValues = {};
 
-var currentListName = '';
+var storedValues =
+    {};
 
-var canWrite = false;
 
-var loaded = false;
+var currentListName =
+    '';
 
-var statusTimer = null;
+
+var canWrite =
+    false;
+
+
+var loaded =
+    false;
+
+
+var statusTimer =
+    null;
 
 
 // ======================================================
@@ -129,66 +140,24 @@ function normalizeListName(name) {
 
 function checkPlausibility() {
 
-    // ==================================================
-    // RANG -> POSITION
-    // ==================================================
-
-    var positionRules = {
-
-        // Mannschaftsebene
-
-        'private-first-class':
-            'mannschaft',
-
-        'lance-corporal':
-            'mannschaft',
-
-        'corporal':
-            'mannschaft',
-
-
-        // Unteroffiziersebene
-
-        'sergeant':
-            'unteroffizierebene',
-
-        'staff-sergeant':
-            'unteroffizierebene',
-
-        'sergeant-major':
-            'unteroffizierebene',
-
-
-        // Führungsebene
-
-        'lieutenant':
-            'fuehrungsebene',
-
-        'first-lieutenant':
-            'fuehrungsebene',
-
-
-        // Hohe Führungsebene
-
-        'captain':
-            'hohe-fuehrungsebene',
-
-        'major':
-            'hohe-fuehrungsebene',
-
-        'commander':
-            'hohe-fuehrungsebene'
-
-    };
+    var normalizedList =
+        normalizeListName(
+            currentListName
+        );
 
 
     // ==================================================
-    // TRELLO-LISTE -> RANG
+    // LISTE -> ERWARTETER RANG
     // ==================================================
+
+    /*
+     * Prüfung nur von Interessenten
+     * bis Commander.
+     */
 
     var listRules = {
 
-        'private first class':
+        'interessenten':
             'private-first-class',
 
         'lance corporal':
@@ -224,6 +193,70 @@ function checkPlausibility() {
     };
 
 
+    /*
+     * Außerhalb der relevanten Spalten
+     * keine Plausibilitätswarnung.
+     */
+
+    if (
+        !listRules[
+            normalizedList
+        ]
+    ) {
+
+        plausibilityWarning.style.display =
+            'none';
+
+
+        return;
+
+    }
+
+
+    // ==================================================
+    // RANG -> POSITION
+    // ==================================================
+
+    /*
+     * Private First Class hat
+     * keine Positionsebene.
+     */
+
+    var positionRules = {
+
+        'lance-corporal':
+            'mannschaft',
+
+        'corporal':
+            'mannschaft',
+
+        'sergeant':
+            'unteroffizierebene',
+
+        'staff-sergeant':
+            'unteroffizierebene',
+
+        'sergeant-major':
+            'unteroffizierebene',
+
+        'lieutenant':
+            'fuehrungsebene',
+
+        'first-lieutenant':
+            'fuehrungsebene',
+
+        'captain':
+            'hohe-fuehrungsebene',
+
+        'major':
+            'hohe-fuehrungsebene',
+
+        'commander':
+            'hohe-fuehrungsebene'
+
+    };
+
+
     var rankField =
         getField(
             'rank'
@@ -241,6 +274,7 @@ function checkPlausibility() {
         plausibilityWarning.style.display =
             'none';
 
+
         return;
 
     }
@@ -253,33 +287,86 @@ function checkPlausibility() {
         );
 
 
+    /*
+     * Fehlender Rang:
+     * keine Plausibilitätswarnung.
+     */
+
     if (!rank) {
 
         plausibilityWarning.style.display =
             'none';
 
+
         return;
 
     }
 
 
-    // Custom / unbekannte Ränge ignorieren
+    /*
+     * Custom-Ränge / High General
+     * werden ignoriert.
+     */
 
-    if (!positionRules[rank]) {
+    var isKnownRank =
+        rank ===
+        'private-first-class'
+
+        ||
+
+        !!positionRules[
+            rank
+        ];
+
+
+    if (!isKnownRank) {
 
         plausibilityWarning.style.display =
             'none';
 
+
         return;
 
     }
 
 
     // ==================================================
-    // 1. RANG <-> POSITION
+    // 1. LISTE <-> RANG
     // ==================================================
 
-    if (positionField) {
+    if (
+        rank !==
+        listRules[
+            normalizedList
+        ]
+    ) {
+
+        plausibilityWarning.style.display =
+            'block';
+
+
+        return;
+
+    }
+
+
+    // ==================================================
+    // 2. RANG <-> POSITION
+    // ==================================================
+
+    /*
+     * PFC wird übersprungen.
+     */
+
+    if (
+        positionRules[
+            rank
+        ]
+
+        &&
+
+        positionField
+    ) {
 
         var position =
             ctNormalizeValue(
@@ -290,11 +377,14 @@ function checkPlausibility() {
 
         if (
             position !==
-            positionRules[rank]
+            positionRules[
+                rank
+            ]
         ) {
 
             plausibilityWarning.style.display =
                 'block';
+
 
             return;
 
@@ -302,33 +392,6 @@ function checkPlausibility() {
 
     }
 
-
-    // ==================================================
-    // 2. LISTE <-> RANG
-    // ==================================================
-
-    var expectedRank =
-        listRules[
-            normalizeListName(
-                currentListName
-            )
-        ];
-
-
-    if (
-        expectedRank &&
-        rank !== expectedRank
-    ) {
-
-        plausibilityWarning.style.display =
-            'block';
-
-        return;
-
-    }
-
-
-    // Alles korrekt
 
     plausibilityWarning.style.display =
         'none';
@@ -363,7 +426,8 @@ function setControlColor(
         function (item) {
 
             control.classList.remove(
-                'color-' + item
+                'color-' +
+                item
             );
 
         }
@@ -406,7 +470,9 @@ function setStatus(
 
                     status.textContent =
                         canWrite
+
                             ? 'Änderungen werden automatisch gespeichert.'
+
                             : 'Nur-Lese-Ansicht';
 
                 },
@@ -450,35 +516,37 @@ function saveData() {
         'characterData',
 
         {
-
             v: 2,
 
             values:
                 storedValues
-
         }
 
-    ).then(function () {
+    ).then(
+        function () {
 
-        setStatus(
-            'Gespeichert ✓',
-            1200
-        );
+            setStatus(
+                'Gespeichert ✓',
+                1200
+            );
 
-    }).catch(function (error) {
+        }
+    ).catch(
+        function (error) {
 
-        console.error(
-            'CT Fields Save Error:',
-            error
-        );
+            console.error(
+                'CT Fields Save Error:',
+                error
+            );
 
 
-        setStatus(
-            'Fehler beim Speichern',
-            2500
-        );
+            setStatus(
+                'Fehler beim Speichern',
+                2500
+            );
 
-    });
+        }
+    );
 }
 
 
@@ -551,12 +619,16 @@ function createSelect(
         );
 
 
-    // ==================================================
-    // GELÖSCHTE / ALTE OPTION
-    // ==================================================
+    /*
+     * Alte gespeicherte Werte
+     * weiterhin anzeigen.
+     */
 
     if (
-        normalized &&
+        normalized
+
+        &&
+
         !(
             field.options ||
             []
@@ -595,7 +667,8 @@ function createSelect(
 
 
     select.value =
-        normalized || '';
+        normalized ||
+        '';
 
 
     setControlColor(
@@ -603,10 +676,12 @@ function createSelect(
         select,
 
         select.value
+
             ? ctGetValueColor(
                 field,
                 select.value
             )
+
             : 'light-gray'
 
     );
@@ -627,10 +702,12 @@ function createSelect(
                 select,
 
                 select.value
+
                     ? ctGetValueColor(
                         field,
                         select.value
                     )
+
                     : 'light-gray'
 
             );
@@ -665,13 +742,17 @@ function createInput(
 
 
     input.type =
-        field.type === 'date'
+        field.type ===
+        'date'
+
             ? 'date'
+
             : 'text';
 
 
     input.value =
-        currentValue || '';
+        currentValue ||
+        '';
 
 
     setControlColor(
@@ -834,99 +915,109 @@ function renderField(field) {
 // LADEN
 // ======================================================
 
-t.render(function () {
-
-    loaded =
-        false;
-
-
-    canWrite =
-        t.memberCanWriteToModel(
-            'card'
-        );
-
-
-    return Promise.all([
-
-        t.get(
-            'board',
-            'shared',
-            'ctSchema',
-            null
-        ),
-
-        t.get(
-            'card',
-            'shared',
-            'characterData',
-            {}
-        ),
-
-        t.list(
-            'name'
-        )
-
-    ]).then(function (values) {
-
-        schema =
-            ctDecodeSchema(
-                values[0]
-            );
-
-
-        storedValues =
-            extractValues(
-                values[1]
-            );
-
-
-        currentListName =
-            values[2] &&
-            values[2].name
-                ? values[2].name
-                : '';
-
-
-        fieldsGrid.innerHTML =
-            '';
-
-
-        (
-            schema.fields ||
-            []
-        ).forEach(
-            renderField
-        );
-
-
-        checkPlausibility();
-
-
-        status.textContent =
-            canWrite
-                ? 'Änderungen werden automatisch gespeichert.'
-                : 'Nur-Lese-Ansicht';
-
+t.render(
+    function () {
 
         loaded =
-            true;
+            false;
 
 
-        return t.sizeTo(
-            '#ctFields'
+        canWrite =
+            t.memberCanWriteToModel(
+                'card'
+            );
+
+
+        return Promise.all([
+
+            t.get(
+                'board',
+                'shared',
+                'ctSchema',
+                null
+            ),
+
+            t.get(
+                'card',
+                'shared',
+                'characterData',
+                {}
+            ),
+
+            t.list(
+                'name'
+            )
+
+        ]).then(
+            function (values) {
+
+                schema =
+                    ctDecodeSchema(
+                        values[0]
+                    );
+
+
+                storedValues =
+                    extractValues(
+                        values[1]
+                    );
+
+
+                currentListName =
+                    values[2] &&
+                    values[2].name
+
+                        ? values[2].name
+
+                        : '';
+
+
+                fieldsGrid.innerHTML =
+                    '';
+
+
+                (
+                    schema.fields ||
+                    []
+                ).forEach(
+                    renderField
+                );
+
+
+                checkPlausibility();
+
+
+                status.textContent =
+                    canWrite
+
+                        ? 'Änderungen werden automatisch gespeichert.'
+
+                        : 'Nur-Lese-Ansicht';
+
+
+                loaded =
+                    true;
+
+
+                return t.sizeTo(
+                    '#ctFields'
+                );
+
+            }
+        ).catch(
+            function (error) {
+
+                console.error(
+                    'CT Fields Load Error:',
+                    error
+                );
+
+
+                status.textContent =
+                    'CT Fields konnten nicht geladen werden.';
+
+            }
         );
 
-    }).catch(function (error) {
-
-        console.error(
-            'CT Fields Load Error:',
-            error
-        );
-
-
-        status.textContent =
-            'CT Fields konnten nicht geladen werden.';
-
-    });
-
-});
+    }
+);
