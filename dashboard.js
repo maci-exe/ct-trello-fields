@@ -4553,6 +4553,41 @@ function renderPromotionNotices() {
         Object.keys(unknown);
 
 
+    var unconfigured =
+        {};
+
+
+    state.result.items.forEach(function (item) {
+
+        if (!item.promotion) {
+            return;
+        }
+
+        item.promotion.unconfiguredItems.forEach(function (name) {
+            unconfigured[name] = true;
+        });
+    });
+
+
+    var unconfiguredList =
+        Object.keys(unconfigured);
+
+
+    if (unconfiguredList.length) {
+
+        notices.push({
+            type: 'warning',
+            html:
+                'Neue Fortbildungen, die in den Beförderungskriterien noch nicht zugeordnet sind: ' +
+                unconfiguredList.map(function (name) {
+                    return '<strong>' + escapeHtml(name) + '</strong>';
+                }).join(', ') +
+                '. Sie werden vorerst über „(ab …)“ bzw. als Pflicht gewertet. ' +
+                'Unter CT Fields → Beförderungskriterien festlegen und speichern.'
+        });
+    }
+
+
     if (unknownList.length) {
 
         notices.push({
@@ -4802,56 +4837,6 @@ function markUnverifiedChecklists(cards) {
 }
 
 
-function getStoredToken() {
-
-    return t.get(
-        'member',
-        'private',
-        'ctRestToken',
-        null
-    )
-
-    .then(function (token) {
-
-        if (token) {
-            return token;
-        }
-
-
-        return t.getRestApi()
-            .getToken()
-            .catch(function () {
-                return null;
-            });
-
-    })
-
-    .catch(function () {
-        return null;
-    });
-}
-
-
-function clearStoredToken() {
-
-    return Promise.all([
-
-        t.remove(
-            'member',
-            'private',
-            'ctRestToken'
-        ).catch(function () {}),
-
-        Promise.resolve()
-            .then(function () {
-                return t.getRestApi().clearToken();
-            })
-            .catch(function () {})
-
-    ]);
-}
-
-
 function loadChecklists(cards) {
 
     state.checklistError =
@@ -4878,7 +4863,7 @@ function loadChecklists(cards) {
     }
 
 
-    return getStoredToken()
+    return ctRestGetToken(t)
 
     .then(function (token) {
 
@@ -4893,28 +4878,46 @@ function loadChecklists(cards) {
         }
 
 
-        var boardId =
-            t.getContext().board;
+        return ctRestFetchBoardChecklists(t, token)
+
+        .then(function (checklists) {
+
+            var byCard =
+                {};
 
 
-        var url =
-            'https://api.trello.com/1/boards/' +
-            encodeURIComponent(boardId) +
-            '/checklists' +
-            '?fields=name,idCard' +
-            '&checkItems=all' +
-            '&checkItem_fields=name,state' +
-            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
-            '&token=' + encodeURIComponent(token);
+            (checklists || []).forEach(function (list) {
+
+                if (!byCard[list.idCard]) {
+                    byCard[list.idCard] = [];
+                }
 
 
-        return fetch(url)
+                byCard[list.idCard].push({
+                    id: list.id,
+                    name: list.name,
+                    checkItems: Array.isArray(list.checkItems)
+                        ? list.checkItems
+                        : []
+                });
+            });
 
-        .then(function (response) {
+
+            cards.forEach(function (card) {
+
+                card.checklists =
+                    byCard[card.id] || [];
+            });
+
+
+            state.checklistSource =
+                'rest';
+
+        }, function (error) {
 
             if (
-                response.status === 401 ||
-                response.status === 403
+                error.status === 401 ||
+                error.status === 403
             ) {
 
                 /*
@@ -4922,7 +4925,7 @@ function loadChecklists(cards) {
                  * kein Zugriff auf dieses Board.
                  */
 
-                return clearStoredToken().then(function () {
+                return ctRestClearToken(t).then(function () {
 
                     state.checklistSource =
                         'unauthorized';
@@ -4932,47 +4935,7 @@ function loadChecklists(cards) {
             }
 
 
-            if (!response.ok) {
-
-                throw new Error(
-                    'Trello-API antwortet mit HTTP ' + response.status
-                );
-            }
-
-
-            return response.json().then(function (checklists) {
-
-                var byCard =
-                    {};
-
-
-                (checklists || []).forEach(function (list) {
-
-                    if (!byCard[list.idCard]) {
-                        byCard[list.idCard] = [];
-                    }
-
-
-                    byCard[list.idCard].push({
-                        id: list.id,
-                        name: list.name,
-                        checkItems: Array.isArray(list.checkItems)
-                            ? list.checkItems
-                            : []
-                    });
-                });
-
-
-                cards.forEach(function (card) {
-
-                    card.checklists =
-                        byCard[card.id] || [];
-                });
-
-
-                state.checklistSource =
-                    'rest';
-            });
+            throw error;
         });
 
     })
@@ -5033,28 +4996,7 @@ els.promoNotices.addEventListener(
             'Warte auf Trello…';
 
 
-        t.getRestApi()
-
-        .authorize({
-            scope: 'read',
-            expiration: 'never'
-        })
-
-        .then(function (token) {
-
-            if (!token) {
-                throw new Error('Kein Token erhalten');
-            }
-
-
-            return t.set(
-                'member',
-                'private',
-                'ctRestToken',
-                token
-            );
-
-        })
+        ctRestAuthorize(t)
 
         .then(function () {
 

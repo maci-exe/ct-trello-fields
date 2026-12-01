@@ -459,11 +459,18 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
  *   v: 1,
  *   c: 'Fortbildungen',            // Name der Checkliste
  *   l: ['labelId', ...],           // Labels, die als Strike zählen
+ *   i: ['Einweisung', ...],        // bekannte Fortbildungen (Checklisten-Punkte)
  *   r: [
- *     [rankId, aktiv, tage, flags, 'KÜRZEL'],
+ *     [rankId, aktiv, tage, flags, 'KÜRZEL', '1101…'],
  *     ...
  *   ]
  * }
+ *
+ * Feld 6 (optional): pro Fortbildung aus "i" eine 1 (Pflicht)
+ * oder 0 (nicht Pflicht) für diesen Beförderungsschritt.
+ * Fehlt es, gilt die Automatik über "(ab XYZ)".
+ * Fortbildungen, die nicht in "i" stehen (neu auf dem Board),
+ * laufen immer über die Automatik.
  *
  * flags (Bitmaske):
  *   1 = kein Strike-Label
@@ -550,6 +557,15 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
     }
 
 
+    function normalizeItemName(name) {
+
+        return String(name || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+    }
+
+
     function isStrikeName(name) {
 
         return /strike/i.test(String(name || ''));
@@ -581,7 +597,8 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
             training: !isFirst,
             plaus: false,
             complete: false,
-            abbr: DEFAULT_ABBR[rankId] || ''
+            abbr: DEFAULT_ABBR[rankId] || '',
+            req: null
         };
     }
 
@@ -607,6 +624,8 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
         return {
             checklist: DEFAULT_CHECKLIST,
 
+            items: [],
+
             strikeLabels: (boardLabels || [])
                 .filter(function (label) {
                     return isStrikeName(label.name);
@@ -628,7 +647,9 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
     window.ctEncodePromo = function (promo) {
 
-        return {
+        var items = (promo.items || []).slice();
+
+        var encoded = {
             v: 1,
 
             c: String(promo.checklist || DEFAULT_CHECKLIST).trim(),
@@ -643,15 +664,36 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
                     (rank.plaus ? FLAG_PLAUS : 0) |
                     (rank.complete ? FLAG_COMPLETE : 0);
 
-                return [
+                var entry = [
                     rank.id,
                     rank.on ? 1 : 0,
                     toInt(rank.days, 0),
                     flags,
                     String(rank.abbr || '').trim()
                 ];
+
+                if (Array.isArray(rank.req) && items.length) {
+
+                    var wanted = {};
+
+                    rank.req.forEach(function (name) {
+                        wanted[normalizeItemName(name)] = true;
+                    });
+
+                    entry.push(items.map(function (name) {
+                        return wanted[normalizeItemName(name)] ? '1' : '0';
+                    }).join(''));
+                }
+
+                return entry;
             })
         };
+
+        if (items.length) {
+            encoded.i = items;
+        }
+
+        return encoded;
     };
 
 
@@ -688,8 +730,12 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
             }
         });
 
+        var items = Array.isArray(raw.i) ? raw.i.slice() : [];
+
         return {
             checklist: raw.c || DEFAULT_CHECKLIST,
+
+            items: items,
 
             strikeLabels: Array.isArray(raw.l) ? raw.l.slice() : [],
 
@@ -711,7 +757,12 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
                     training: !!(flags & FLAG_TRAINING),
                     plaus: !!(flags & FLAG_PLAUS),
                     complete: !!(flags & FLAG_COMPLETE),
-                    abbr: typeof entry[4] === 'string' ? entry[4] : fallback.abbr
+                    abbr: typeof entry[4] === 'string' ? entry[4] : fallback.abbr,
+                    req: typeof entry[5] === 'string'
+                        ? items.filter(function (name, index) {
+                            return entry[5].charAt(index) === '1';
+                        })
+                        : null
                 };
             })
         };
@@ -738,6 +789,24 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
 
     window.ctSplitAbbr = splitAbbr;
+
+    window.ctNormalizeItemName = normalizeItemName;
+
+
+    /*
+     * Automatik: Ist ein Checklisten-Punkt für jemanden
+     * mit Rang-Index rankIndex Pflicht?
+     * - kein "(ab XYZ)"        -> Pflicht
+     * - unbekanntes Kürzel     -> Pflicht (sicherheitshalber)
+     * - sonst Pflicht, wenn rankIndex >= Rang aus dem Tag
+     */
+
+    window.ctAutoRequired = function (itemName, rankIndex, abbrIndex) {
+
+        var tag = ctParseRankTag(itemName, abbrIndex);
+
+        return !tag || tag.index === -1 || rankIndex >= tag.index;
+    };
 
 
     // =========================
@@ -888,6 +957,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
             reasons: [],
             missingTrainings: [],
             unknownTags: [],
+            unconfiguredItems: [],
             checklistUnreadable: false
         };
 
@@ -992,27 +1062,55 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
             } else {
 
+                /*
+                 * Manuell festgelegte Pflicht-Fortbildungen
+                 * (Einstellungen -> Matrix). Nur Punkte, die dort
+                 * bekannt sind, werden so entschieden; neue Punkte
+                 * laufen über die Automatik.
+                 */
+
+                var known = {};
+                var manual = {};
+                var hasManual = Array.isArray(config.req);
+
+                (input.promo.items || []).forEach(function (name) {
+                    known[normalizeItemName(name)] = true;
+                });
+
+                (config.req || []).forEach(function (name) {
+                    manual[normalizeItemName(name)] = true;
+                });
+
+
                 lists.forEach(function (list) {
 
                     list.checkItems.forEach(function (item) {
 
+                        var key = normalizeItemName(item.name);
+
                         var tag = ctParseRankTag(item.name, abbrIndex);
 
-                        if (tag && tag.index === -1) {
-                            result.unknownTags.push(tag.abbr);
+                        var required;
+
+                        if (hasManual && known[key]) {
+
+                            required = !!manual[key];
+
+                        } else {
+
+                            if (tag && tag.index === -1) {
+                                result.unknownTags.push(tag.abbr);
+                            }
+
+                            if (hasManual) {
+                                result.unconfiguredItems.push(item.name);
+                            }
+
+                            required =
+                                !tag ||
+                                tag.index === -1 ||
+                                rankIndex >= tag.index;
                         }
-
-                        /*
-                         * Pflicht, wenn:
-                         * - kein Tag
-                         * - unbekanntes Tag (sicherheitshalber)
-                         * - aktueller Rang >= Rang aus dem Tag
-                         */
-
-                        var required =
-                            !tag ||
-                            tag.index === -1 ||
-                            rankIndex >= tag.index;
 
                         var done =
                             item.state === 'complete' ||
@@ -1072,6 +1170,166 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
             : waiting
                 ? 'waiting'
                 : 'ready';
+
+        return result;
+    };
+
+})();
+
+
+
+// ======================================================
+// TRELLO REST (gemeinsam für Overview und Einstellungen)
+// ======================================================
+
+/*
+ * Token liegt in member/private/ctRestToken (eigene Kopie,
+ * robust gegen Chrome-Storage-Partitionierung) und
+ * zusätzlich bei Trello über t.getRestApi().
+ */
+
+(function () {
+
+    window.ctRestGetToken = function (t) {
+
+        return t.get('member', 'private', 'ctRestToken', null)
+
+            .then(function (token) {
+
+                if (token || !window.CT_TRELLO_APP_KEY) {
+                    return token || null;
+                }
+
+                return t.getRestApi().getToken().catch(function () {
+                    return null;
+                });
+            })
+
+            .catch(function () {
+                return null;
+            });
+    };
+
+
+    window.ctRestClearToken = function (t) {
+
+        return Promise.all([
+
+            t.remove('member', 'private', 'ctRestToken')
+                .catch(function () {}),
+
+            Promise.resolve()
+                .then(function () {
+                    return t.getRestApi().clearToken();
+                })
+                .catch(function () {})
+        ]);
+    };
+
+
+    /*
+     * Muss direkt aus einem Klick aufgerufen werden,
+     * sonst blockiert der Browser das Popup.
+     */
+
+    window.ctRestAuthorize = function (t) {
+
+        return t.getRestApi()
+
+            .authorize({
+                scope: 'read',
+                expiration: 'never'
+            })
+
+            .then(function (token) {
+
+                if (!token) {
+                    throw new Error('Kein Token erhalten');
+                }
+
+                return t.set('member', 'private', 'ctRestToken', token)
+                    .then(function () {
+                        return token;
+                    });
+            });
+    };
+
+
+    /*
+     * Alle Checklisten des Boards inkl. Punkte.
+     * Rückgabe: [{ id, name, idCard, checkItems: [{ name, state, pos }] }]
+     * Fehler: error.status = 401/403 bei ungültigem Token.
+     */
+
+    window.ctRestFetchBoardChecklists = function (t, token) {
+
+        var url =
+            'https://api.trello.com/1/boards/' +
+            encodeURIComponent(t.getContext().board) +
+            '/checklists' +
+            '?fields=name,idCard' +
+            '&checkItems=all' +
+            '&checkItem_fields=name,state,pos' +
+            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
+            '&token=' + encodeURIComponent(token);
+
+        return fetch(url).then(function (response) {
+
+            if (!response.ok) {
+
+                var error = new Error(
+                    'Trello-API antwortet mit HTTP ' + response.status
+                );
+
+                error.status = response.status;
+
+                throw error;
+            }
+
+            return response.json();
+        });
+    };
+
+
+    /*
+     * Alle unterschiedlichen Punkte der Checkliste <name>
+     * über alle Karten, in sinnvoller Reihenfolge
+     * (Reihenfolge der Karte mit den meisten Punkten zuerst).
+     */
+
+    window.ctCollectChecklistItems = function (checklists, checklistName) {
+
+        var wanted = ctNormalizeItemName(checklistName);
+
+        var lists = (checklists || [])
+            .filter(function (list) {
+                return ctNormalizeItemName(list.name) === wanted &&
+                    Array.isArray(list.checkItems);
+            })
+            .sort(function (a, b) {
+                return b.checkItems.length - a.checkItems.length;
+            });
+
+        var seen = {};
+        var result = [];
+
+        lists.forEach(function (list) {
+
+            list.checkItems
+                .slice()
+                .sort(function (a, b) {
+                    return (a.pos || 0) - (b.pos || 0);
+                })
+                .forEach(function (item) {
+
+                    var key = ctNormalizeItemName(item.name);
+
+                    if (key && !seen[key]) {
+                        seen[key] = true;
+                        result.push(String(item.name).trim());
+                    }
+                });
+        });
 
         return result;
     };

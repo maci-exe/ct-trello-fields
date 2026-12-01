@@ -1,4 +1,15 @@
-var t = window.TrelloPowerUp.iframe();
+// appKey für t.getRestApi() (Fortbildungen aus den Checklisten lesen)
+var t = window.TrelloPowerUp.iframe(
+
+    window.CT_TRELLO_APP_KEY
+
+        ? {
+            appKey: window.CT_TRELLO_APP_KEY,
+            appName: window.CT_TRELLO_APP_NAME || 'CT Fields'
+        }
+
+        : undefined
+);
 
 
 // ======================================================
@@ -36,6 +47,12 @@ var promoLabelsContainer =
 var promoRanksContainer =
     document.getElementById('promoRanks');
 
+var promoMatrixContainer =
+    document.getElementById('promoMatrix');
+
+var promoMatrixStatus =
+    document.getElementById('promoMatrixStatus');
+
 
 // ======================================================
 // STATE
@@ -60,6 +77,17 @@ var promo = null;
 var boardLabels = [];
 
 var activeTab = 'fields';
+
+/*
+ * Fortbildungen (Checklisten-Punkte) vom Board.
+ * boardItems: null = noch nicht geladen
+ * boardItemsState: 'loading' | 'ok' | 'unauthorized' | 'no-key' | 'error'
+ */
+var boardItems = null;
+
+var boardItemsState = 'loading';
+
+var boardItemsError = '';
 
 
 // ======================================================
@@ -1297,6 +1325,9 @@ function render() {
                 schema,
                 boardLabels
             );
+
+
+        loadBoardItems();
     }
 
 
@@ -2543,6 +2574,7 @@ function renderPromo() {
         row.appendChild(
             createCheckCell(rank, 'on', !next, function () {
                 row.classList.toggle('off', !rank.on);
+                renderMatrix();
             })
         );
 
@@ -2627,7 +2659,7 @@ function renderPromo() {
 
         // Flags
         row.appendChild(createCheckCell(rank, 'strike', !next));
-        row.appendChild(createCheckCell(rank, 'training', !next));
+        row.appendChild(createCheckCell(rank, 'training', !next, renderMatrix));
         row.appendChild(createCheckCell(rank, 'plaus', !next));
         row.appendChild(createCheckCell(rank, 'complete', !next));
 
@@ -2642,6 +2674,9 @@ function renderPromo() {
     table.appendChild(tbody);
 
     promoRanksContainer.appendChild(table);
+
+
+    renderMatrix();
 }
 
 
@@ -2699,4 +2734,771 @@ promoChecklistInput.addEventListener('input', function () {
         promoChecklistInput.value;
 
     markDirty();
+
+
+    // Fortbildungen der neu benannten Checkliste laden
+    clearTimeout(checklistReloadTimer);
+
+    checklistReloadTimer =
+        setTimeout(loadBoardItems, 600);
+});
+
+
+var checklistReloadTimer = null;
+
+
+
+// ======================================================
+// FORTBILDUNGEN VOM BOARD LADEN
+// ======================================================
+
+var boardChecklistsCache = null;
+
+
+function loadBoardItems() {
+
+    if (!window.CT_TRELLO_APP_KEY) {
+
+        boardItemsState =
+            'no-key';
+
+        renderMatrix();
+
+        return Promise.resolve();
+    }
+
+
+    boardItemsState =
+        'loading';
+
+    renderMatrix();
+
+
+    return ctRestGetToken(t)
+
+    .then(function (token) {
+
+        if (!token) {
+
+            boardItemsState =
+                'unauthorized';
+
+            return;
+        }
+
+
+        return ctRestFetchBoardChecklists(t, token)
+
+        .then(function (checklists) {
+
+            boardChecklistsCache =
+                checklists;
+
+
+            boardItems =
+                ctCollectChecklistItems(
+                    checklists,
+                    promo ? promo.checklist : 'Fortbildungen'
+                );
+
+
+            boardItemsState =
+                'ok';
+
+        }, function (error) {
+
+            if (
+                error.status === 401 ||
+                error.status === 403
+            ) {
+
+                return ctRestClearToken(t).then(function () {
+
+                    boardItemsState =
+                        'unauthorized';
+                });
+            }
+
+
+            throw error;
+        });
+    })
+
+    .catch(function (error) {
+
+        console.error(
+            'CT Fields Checklist Load Error:',
+            error
+        );
+
+
+        boardItemsState =
+            'error';
+
+        boardItemsError =
+            error.message || String(error);
+    })
+
+    .then(function () {
+
+        renderMatrix();
+    });
+}
+
+
+// ======================================================
+// MATRIX: FORTBILDUNG × BEFÖRDERUNGSSCHRITT
+// ======================================================
+
+/*
+ * Gleicht promo.items mit den Fortbildungen vom Board ab.
+ * - neue Fortbildungen werden ergänzt und pro Schritt
+ *   nach der "(ab …)"-Automatik vorbelegt
+ * - Schritte ohne Festlegung (req = null) werden komplett
+ *   nach Automatik vorbelegt
+ * - Fortbildungen, die nicht mehr auf dem Board sind, bleiben
+ *   stehen (markiert), bis sie entfernt werden
+ *
+ * Rückgabe: true, wenn sich etwas geändert hat.
+ */
+
+function syncMatrixItems() {
+
+    var current =
+        (promo.items || []).slice();
+
+    var knownKeys =
+        {};
+
+    current.forEach(function (name) {
+        knownKeys[ctNormalizeItemName(name)] = true;
+    });
+
+
+    var added =
+        [];
+
+    (boardItems || []).forEach(function (name) {
+
+        if (!knownKeys[ctNormalizeItemName(name)]) {
+
+            knownKeys[ctNormalizeItemName(name)] = true;
+
+            added.push(name);
+        }
+    });
+
+
+    // Reihenfolge: wie auf dem Board, danach alte Einträge
+    var boardOrder =
+        {};
+
+    (boardItems || []).forEach(function (name, index) {
+        boardOrder[ctNormalizeItemName(name)] = index;
+    });
+
+
+    var items =
+        current.concat(added).sort(function (a, b) {
+
+            var ia = boardOrder[ctNormalizeItemName(a)];
+            var ib = boardOrder[ctNormalizeItemName(b)];
+
+            if (ia === undefined && ib === undefined) return 0;
+            if (ia === undefined) return 1;
+            if (ib === undefined) return -1;
+
+            return ia - ib;
+        });
+
+
+    var abbrIndex =
+        ctBuildAbbrIndex(promo);
+
+    var changed =
+        added.length > 0 ||
+        items.join('\n') !== current.join('\n');
+
+
+    promo.ranks.forEach(function (rank, rankIndex) {
+
+        if (!Array.isArray(rank.req)) {
+
+            if (!items.length) {
+                return;
+            }
+
+            rank.req =
+                items.filter(function (name) {
+                    return ctAutoRequired(name, rankIndex, abbrIndex);
+                });
+
+            changed = true;
+
+            return;
+        }
+
+
+        added.forEach(function (name) {
+
+            if (ctAutoRequired(name, rankIndex, abbrIndex)) {
+                rank.req.push(name);
+            }
+        });
+    });
+
+
+    promo.items =
+        items;
+
+
+    return changed;
+}
+
+
+function resetMatrixToAuto() {
+
+    var abbrIndex =
+        ctBuildAbbrIndex(promo);
+
+
+    promo.ranks.forEach(function (rank, rankIndex) {
+
+        rank.req =
+            (promo.items || []).filter(function (name) {
+                return ctAutoRequired(name, rankIndex, abbrIndex);
+            });
+    });
+
+
+    renderMatrix();
+
+    markDirty('Fortbildungen nach „(ab …)“ neu vorbelegt – noch nicht gespeichert');
+}
+
+
+function getEffectiveReq(rank) {
+
+    if (Array.isArray(rank.req)) {
+        return rank.req;
+    }
+
+
+    // Noch nicht festgelegt -> Automatik anzeigen
+    var rankIndex =
+        promo.ranks.indexOf(rank);
+
+    var abbrIndex =
+        ctBuildAbbrIndex(promo);
+
+
+    return (promo.items || []).filter(function (name) {
+        return ctAutoRequired(name, rankIndex, abbrIndex);
+    });
+}
+
+
+function isRequired(rank, name) {
+
+    var key =
+        ctNormalizeItemName(name);
+
+
+    if (!Array.isArray(rank.req)) {
+
+        return getEffectiveReq(rank).some(function (item) {
+            return ctNormalizeItemName(item) === key;
+        });
+    }
+
+
+    return (rank.req || []).some(function (item) {
+        return ctNormalizeItemName(item) === key;
+    });
+}
+
+
+function setRequired(rank, name, required) {
+
+    var key =
+        ctNormalizeItemName(name);
+
+
+    rank.req =
+        (rank.req || []).filter(function (item) {
+            return ctNormalizeItemName(item) !== key;
+        });
+
+
+    if (required) {
+        rank.req.push(name);
+    }
+}
+
+
+function renderMatrixStatus() {
+
+    var html =
+        '';
+
+
+    if (boardItemsState === 'loading') {
+
+        html =
+            'Lade Fortbildungen vom Board…';
+    }
+
+
+    if (boardItemsState === 'unauthorized') {
+
+        html =
+            'Um die Fortbildungen aus den Checklisten zu lesen, braucht CT Fields einmalig deine Erlaubnis (nur Lesezugriff). ' +
+            '<button type="button" class="inline-button" data-action="authorize">Trello-Zugriff erlauben</button>';
+    }
+
+
+    if (boardItemsState === 'no-key') {
+
+        html =
+            'In <code>config.js</code> ist kein Trello API-Key eingetragen – die Fortbildungen können nicht vom Board gelesen werden.';
+    }
+
+
+    if (boardItemsState === 'error') {
+
+        html =
+            'Fortbildungen konnten nicht geladen werden: ' +
+            escapeText(boardItemsError) +
+            ' <button type="button" class="inline-button" data-action="reload">Erneut versuchen</button>';
+    }
+
+
+    if (
+        boardItemsState === 'ok' &&
+        boardItems &&
+        !boardItems.length
+    ) {
+
+        html =
+            'Auf diesem Board gibt es keine Checkliste „' +
+            escapeText(promo.checklist) +
+            '“ mit Punkten.';
+    }
+
+
+    promoMatrixStatus.innerHTML =
+        html;
+
+    promoMatrixStatus.hidden =
+        !html;
+}
+
+
+function escapeText(value) {
+
+    var div =
+        document.createElement('div');
+
+    div.textContent =
+        String(value == null ? '' : value);
+
+    return div.innerHTML;
+}
+
+
+function renderMatrix() {
+
+    if (
+        !promo ||
+        !promoMatrixContainer
+    ) {
+        return;
+    }
+
+
+    if (
+        boardItemsState === 'ok' &&
+        syncMatrixItems()
+    ) {
+
+        markDirty('Fortbildungen vom Board übernommen – bitte prüfen und speichern');
+    }
+
+
+    renderMatrixStatus();
+
+
+    promoMatrixContainer.innerHTML =
+        '';
+
+
+    var rankOptions =
+        getRankOptions() || [];
+
+
+    var columns =
+        promo.ranks
+            .map(function (rank, index) {
+
+                return {
+                    rank: rank,
+                    from: rankOptions[index],
+                    to: rankOptions[index + 1]
+                };
+            })
+            .filter(function (column) {
+
+                return (
+                    column.to &&
+                    column.rank.on &&
+                    column.rank.training
+                );
+            });
+
+
+    var items =
+        promo.items || [];
+
+
+    if (!items.length) {
+        return;
+    }
+
+
+    if (!columns.length) {
+
+        promoMatrixContainer.innerHTML =
+            '<div class="promo-empty">Kein aktiver Schritt prüft Fortbildungen ' +
+            '(Spalte „Fortbildungen“ in der Tabelle oben).</div>';
+
+        return;
+    }
+
+
+    var onBoard =
+        {};
+
+    (boardItems || []).forEach(function (name) {
+        onBoard[ctNormalizeItemName(name)] = true;
+    });
+
+
+    var table =
+        document.createElement('table');
+
+    table.className =
+        'promo-table matrix-table';
+
+
+    // ---------- Kopf ----------
+
+    var thead =
+        document.createElement('thead');
+
+    var headRow =
+        document.createElement('tr');
+
+
+    var firstHead =
+        document.createElement('th');
+
+    firstHead.textContent =
+        'Fortbildung';
+
+    headRow.appendChild(firstHead);
+
+
+    columns.forEach(function (column) {
+
+        var th =
+            document.createElement('th');
+
+        th.className =
+            'center matrix-head';
+
+
+        var fromAbbr =
+            ctSplitAbbr(column.rank.abbr)[0] || column.from.label;
+
+        var toRank =
+            promo.ranks[promo.ranks.indexOf(column.rank) + 1];
+
+        var toAbbr =
+            (toRank && ctSplitAbbr(toRank.abbr)[0]) || column.to.label;
+
+
+        th.title =
+            column.from.label + ' → ' + column.to.label;
+
+
+        var label =
+            document.createElement('div');
+
+        label.textContent =
+            fromAbbr + ' → ' + toAbbr;
+
+        th.appendChild(label);
+
+
+        var tools =
+            document.createElement('div');
+
+        tools.className =
+            'matrix-tools';
+
+
+        [['alle', true], ['keine', false]].forEach(function (pair) {
+
+            var button =
+                document.createElement('button');
+
+            button.type =
+                'button';
+
+            button.className =
+                'link-button';
+
+            button.textContent =
+                pair[0];
+
+
+            button.addEventListener('click', function () {
+
+                column.rank.req =
+                    pair[1]
+                        ? items.slice()
+                        : [];
+
+                renderMatrix();
+
+                markDirty();
+            });
+
+
+            tools.appendChild(button);
+        });
+
+
+        th.appendChild(tools);
+
+        headRow.appendChild(th);
+    });
+
+
+    thead.appendChild(headRow);
+
+    table.appendChild(thead);
+
+
+    // ---------- Zeilen ----------
+
+    var tbody =
+        document.createElement('tbody');
+
+
+    items.forEach(function (name) {
+
+        var row =
+            document.createElement('tr');
+
+
+        var nameCell =
+            document.createElement('td');
+
+        nameCell.className =
+            'matrix-name';
+
+
+        var nameText =
+            document.createElement('span');
+
+        nameText.textContent =
+            name;
+
+        nameCell.appendChild(nameText);
+
+
+        if (
+            boardItems &&
+            !onBoard[ctNormalizeItemName(name)]
+        ) {
+
+            row.classList.add('stale');
+
+
+            var badge =
+                document.createElement('span');
+
+            badge.className =
+                'meta-pill';
+
+            badge.textContent =
+                'nicht mehr auf dem Board';
+
+            nameCell.appendChild(badge);
+
+
+            var remove =
+                document.createElement('button');
+
+            remove.type =
+                'button';
+
+            remove.className =
+                'link-button';
+
+            remove.textContent =
+                'entfernen';
+
+
+            remove.addEventListener('click', function () {
+
+                var key =
+                    ctNormalizeItemName(name);
+
+
+                promo.items =
+                    promo.items.filter(function (item) {
+                        return ctNormalizeItemName(item) !== key;
+                    });
+
+
+                promo.ranks.forEach(function (rank) {
+
+                    if (Array.isArray(rank.req)) {
+                        setRequired(rank, name, false);
+                    }
+                });
+
+
+                renderMatrix();
+
+                markDirty();
+            });
+
+
+            nameCell.appendChild(remove);
+        }
+
+
+        row.appendChild(nameCell);
+
+
+        columns.forEach(function (column) {
+
+            var cell =
+                document.createElement('td');
+
+            cell.className =
+                'center';
+
+
+            var checkbox =
+                document.createElement('input');
+
+            checkbox.type =
+                'checkbox';
+
+            checkbox.checked =
+                isRequired(column.rank, name);
+
+            checkbox.title =
+                name + ' – ' + column.from.label + ' → ' + column.to.label;
+
+
+            checkbox.addEventListener('change', function () {
+
+                if (!Array.isArray(column.rank.req)) {
+                    column.rank.req = getEffectiveReq(column.rank).slice();
+                }
+
+                setRequired(column.rank, name, checkbox.checked);
+
+                markDirty();
+            });
+
+
+            cell.appendChild(checkbox);
+
+            row.appendChild(cell);
+        });
+
+
+        tbody.appendChild(row);
+    });
+
+
+    table.appendChild(tbody);
+
+    promoMatrixContainer.appendChild(table);
+}
+
+
+// ---------- Buttons im Status / Reset ----------
+
+promoMatrixStatus.addEventListener('click', function (event) {
+
+    var button =
+        event.target.closest('[data-action]');
+
+
+    if (!button) {
+        return;
+    }
+
+
+    if (button.getAttribute('data-action') === 'reload') {
+
+        loadBoardItems();
+
+        return;
+    }
+
+
+    if (button.getAttribute('data-action') === 'authorize') {
+
+        button.disabled =
+            true;
+
+        button.textContent =
+            'Warte auf Trello…';
+
+
+        ctRestAuthorize(t)
+
+        .then(function () {
+
+            return loadBoardItems();
+        })
+
+        .catch(function (error) {
+
+            console.error(
+                'CT Fields Authorize Error:',
+                error
+            );
+
+
+            button.disabled =
+                false;
+
+            button.textContent =
+                'Abgebrochen – erneut versuchen';
+        });
+    }
+});
+
+
+document.getElementById('matrixResetButton').addEventListener('click', function () {
+
+    var confirmed =
+        window.confirm(
+            'Alle Häkchen nach den „(ab …)“-Angaben neu setzen?\n\n' +
+            'Deine manuellen Änderungen in der Fortbildungs-Tabelle gehen verloren.'
+        );
+
+
+    if (confirmed) {
+        resetMatrixToAuto();
+    }
 });

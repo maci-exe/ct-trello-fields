@@ -30,9 +30,13 @@ window.TrelloPowerUp.initialize({
                 callback: function (t) {
                     return t.modal({
                         title: 'CT Fields – Einstellungen',
-                        url: t.signUrl('./settings.html'),
-                        height: 720,
-                        fullscreen: false
+                        url: t.signUrl(
+                            './settings.html',
+                            {
+                                v: String(Date.now())
+                            }
+                        ),
+                        fullscreen: true
                     });
                 }
             }

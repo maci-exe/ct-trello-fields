@@ -25,7 +25,11 @@
 
 
         body {
-            margin: 0;
+            /*
+             * Vollbild-Modal: Inhalt mittig, max. 1400px breit.
+             */
+            max-width: 1436px;
+            margin: 0 auto;
 
             /*
              * Unten mehr Platz lassen,
@@ -488,8 +492,8 @@
 
             z-index: 1000;
 
-            left: 18px;
-            right: 18px;
+            left: max(18px, calc((100vw - 1400px) / 2));
+            right: max(18px, calc((100vw - 1400px) / 2));
             bottom: 14px;
 
             padding: 12px 14px;
@@ -861,6 +865,91 @@
             overflow-x: auto;
         }
 
+        .section-head {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 14px;
+        }
+
+        .section-head button {
+            flex-shrink: 0;
+            margin: 0;
+        }
+
+        .matrix-status {
+            margin-bottom: 10px;
+            padding: 9px 11px;
+            border-radius: 8px;
+            background:
+                rgba(197,140,0,0.16);
+            font-size: 12px;
+            line-height: 1.5;
+        }
+
+        .matrix-status code {
+            padding: 1px 4px;
+            border-radius: 4px;
+            background:
+                rgba(255,255,255,0.08);
+        }
+
+        .inline-button {
+            margin: 0 0 0 8px;
+            padding: 4px 10px;
+            font-size: 12px;
+        }
+
+        .matrix-table th.matrix-head {
+            min-width: 92px;
+            white-space: nowrap;
+        }
+
+        .matrix-tools {
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            margin-top: 3px;
+        }
+
+        .link-button {
+            width: auto;
+            min-height: 0;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            background: none;
+            box-shadow: none;
+            color: #9dc1ff;
+            font-size: 11px;
+            font-weight: 500;
+            text-decoration: underline;
+            cursor: pointer;
+        }
+
+        .link-button:hover {
+            background: none;
+            color: #c4dbff;
+        }
+
+        .matrix-name {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 7px;
+            min-width: 220px;
+        }
+
+        .matrix-table tbody tr:hover td {
+            background:
+                rgba(255,255,255,0.03);
+        }
+
+        .matrix-table tr.stale .matrix-name span:first-child {
+            text-decoration: line-through;
+            opacity: 0.6;
+        }
+
 
         /* =========================
            RESPONSIVE
@@ -1018,6 +1107,34 @@
 
     </div>
 
+
+    <div class="promo-section">
+
+        <div class="section-head">
+
+            <div>
+                <h3>Pflicht-Fortbildungen pro Beförderung</h3>
+
+                <p class="promo-hint">
+                    Haken = dieser Punkt der Checkliste muss abgehakt sein, damit der Schritt möglich ist.
+                    Die Liste kommt aus den Checklisten auf dem Board und ist nach den <code>(ab …)</code>-Angaben vorbelegt.
+                    Neue Fortbildungen auf dem Board werden beim nächsten Öffnen automatisch ergänzt.
+                    Es werden nur Schritte angezeigt, bei denen oben „Aktiv“ und „Fortbildungen“ angehakt sind.
+                </p>
+            </div>
+
+            <button type="button" id="matrixResetButton">
+                Nach „(ab …)“ neu vorbelegen
+            </button>
+
+        </div>
+
+        <div id="promoMatrixStatus" class="matrix-status" hidden></div>
+
+        <div id="promoMatrix" class="promo-table-wrap"></div>
+
+    </div>
+
 </div>
 
 
@@ -1064,8 +1181,26 @@
 </div>
 
 
-<script src="./config.js"></script>
-<script src="./settings.js"></script>
+<!--
+    Cache-Busting wie im Dashboard: immer die aktuelle Version laden.
+-->
+<script>
+(function () {
+
+    var version = Date.now();
+
+    var configScript = document.createElement('script');
+    configScript.src = './config.js?v=' + version;
+
+    configScript.onload = function () {
+        var settingsScript = document.createElement('script');
+        settingsScript.src = './settings.js?v=' + version;
+        document.body.appendChild(settingsScript);
+    };
+
+    document.body.appendChild(configScript);
+})();
+</script>
 
 
 </body>
