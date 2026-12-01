@@ -671,6 +671,197 @@
         }
 
 
+
+        /* =========================
+           TABS
+           ========================= */
+
+        .tab-bar {
+            display: flex;
+            gap: 6px;
+            margin-bottom: 14px;
+            border-bottom:
+                1px solid
+                rgba(255,255,255,0.09);
+        }
+
+        .tab-button {
+            margin: 0 0 -1px 0;
+            padding: 8px 14px;
+            border: 0;
+            border-bottom: 2px solid transparent;
+            border-radius: 6px 6px 0 0;
+            background: transparent;
+            color: inherit;
+            font-weight: 600;
+            opacity: 0.7;
+            cursor: pointer;
+        }
+
+        .tab-button:hover {
+            opacity: 1;
+            background:
+                rgba(255,255,255,0.04);
+        }
+
+        .tab-button.active {
+            opacity: 1;
+            border-bottom-color: #579dff;
+            color: #9dc1ff;
+        }
+
+        .tab-panel[hidden] {
+            display: none;
+        }
+
+
+        /* =========================
+           BEFÖRDERUNGSKRITERIEN
+           ========================= */
+
+        .promo-section {
+            margin-bottom: 12px;
+            padding: 13px 14px;
+            border:
+                1px solid
+                rgba(255,255,255,0.09);
+            border-radius: 10px;
+            background:
+                rgba(255,255,255,0.025);
+        }
+
+        .promo-section h3 {
+            margin: 0 0 3px;
+            font-size: 15px;
+        }
+
+        .promo-hint {
+            margin: 0 0 11px;
+            font-size: 11px;
+            line-height: 1.45;
+            opacity: 0.68;
+        }
+
+        .promo-hint code {
+            padding: 1px 4px;
+            border-radius: 4px;
+            background:
+                rgba(255,255,255,0.08);
+        }
+
+        .promo-general {
+            display: grid;
+            grid-template-columns:
+                minmax(180px, 260px)
+                minmax(0, 1fr);
+            gap: 14px;
+        }
+
+        .label-picks {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .label-pick {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 9px 4px 6px;
+            border:
+                1px solid
+                rgba(255,255,255,0.1);
+            border-radius: 999px;
+            font-size: 12px;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .label-pick input {
+            width: auto;
+            margin: 0;
+        }
+
+        .label-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+
+        .promo-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+        }
+
+        .promo-table th {
+            padding: 6px 6px 8px;
+            font-size: 11px;
+            font-weight: 600;
+            text-align: left;
+            opacity: 0.7;
+            white-space: nowrap;
+        }
+
+        .promo-table th.center,
+        .promo-table td.center {
+            text-align: center;
+        }
+
+        .promo-table td {
+            padding: 6px;
+            border-top:
+                1px solid
+                rgba(255,255,255,0.065);
+            vertical-align: middle;
+        }
+
+        .promo-table tr.off td:not(:first-child):not(.keep) {
+            opacity: 0.35;
+        }
+
+        .promo-step {
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .promo-step span {
+            font-weight: 400;
+            opacity: 0.65;
+        }
+
+        .promo-table input[type="number"] {
+            width: 64px;
+        }
+
+        .promo-table input[type="text"] {
+            width: 100px;
+        }
+
+        .promo-table input[type="checkbox"] {
+            width: auto;
+            margin: 0;
+            cursor: pointer;
+        }
+
+        .promo-example {
+            margin-top: 10px;
+            font-size: 11px;
+            opacity: 0.68;
+        }
+
+        .promo-empty {
+            padding: 12px 0 4px;
+            font-size: 12px;
+            opacity: 0.7;
+        }
+
+        .promo-table-wrap {
+            overflow-x: auto;
+        }
+
+
         /* =========================
            RESPONSIVE
            ========================= */
@@ -692,6 +883,12 @@
 
             .option-row {
 
+                grid-template-columns:
+                    1fr;
+            }
+
+
+            .promo-general {
                 grid-template-columns:
                     1fr;
             }
@@ -736,15 +933,92 @@
 </div>
 
 
-<div id="fieldsContainer"></div>
+<div class="tab-bar" role="tablist">
+
+    <button
+        type="button"
+        class="tab-button active"
+        data-tab="fields"
+        role="tab"
+    >
+        Felder
+    </button>
+
+    <button
+        type="button"
+        class="tab-button"
+        data-tab="promo"
+        role="tab"
+    >
+        Beförderungskriterien
+    </button>
+
+</div>
 
 
-<button
-    type="button"
-    id="addFieldButton"
->
-    + Neue Kategorie
-</button>
+<div id="tabFields" class="tab-panel">
+
+    <div id="fieldsContainer"></div>
+
+
+    <button
+        type="button"
+        id="addFieldButton"
+    >
+        + Neue Kategorie
+    </button>
+
+</div>
+
+
+<div id="tabPromo" class="tab-panel" hidden>
+
+    <div class="promo-section">
+
+        <h3>Allgemein</h3>
+
+        <p class="promo-hint">
+            Checklisten-Punkte mit <code>(ab CPL)</code>, <code>(ab SGT)</code> usw. sind erst Pflicht,
+            wenn die Person diesen Rang <strong>bereits hat</strong>. Punkte ohne Rang-Angabe sind immer Pflicht.
+            Das Kürzel in der Klammer muss zu einem Kürzel in der Tabelle unten passen (Groß-/Kleinschreibung egal).
+        </p>
+
+        <div class="promo-general">
+
+            <div class="group">
+                <label for="promoChecklist">Name der Checkliste</label>
+                <input type="text" id="promoChecklist" placeholder="Fortbildungen">
+            </div>
+
+            <div class="group">
+                <label>Labels, die als Strike zählen</label>
+                <div id="promoLabels" class="label-picks"></div>
+            </div>
+
+        </div>
+
+    </div>
+
+
+    <div class="promo-section">
+
+        <h3>Kriterien pro Rang</h3>
+
+        <p class="promo-hint">
+            Jede Zeile gilt für den Schritt vom aktuellen Rang zum nächsten.
+            Reihenfolge = Reihenfolge der Optionen im Feld „Rang“ (Tab „Felder“).
+            Mehrere Kürzel pro Rang mit Komma trennen, z. B. <code>1LT, 1STLT</code>.
+        </p>
+
+        <div id="promoRanks" class="promo-table-wrap"></div>
+
+        <div class="promo-example">
+            Beispiel: Letzte Beförderung am 29.11. + 7 Tage Wartezeit → frühestens am 06.12. beförderbar.
+        </div>
+
+    </div>
+
+</div>
 
 
 <div class="sticky-bar">
