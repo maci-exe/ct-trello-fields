@@ -18,7 +18,8 @@ var plausibilityWarning =
     );
 
 
-var status =
+// Nicht "status" nennen: kollidiert global mit window.status
+var statusEl =
     document.getElementById(
         'status'
     );
@@ -458,7 +459,7 @@ function setStatus(
     );
 
 
-    status.textContent =
+    statusEl.textContent =
         text;
 
 
@@ -468,7 +469,7 @@ function setStatus(
             setTimeout(
                 function () {
 
-                    status.textContent =
+                    statusEl.textContent =
                         canWrite
 
                             ? 'Änderungen werden automatisch gespeichert.'
@@ -987,7 +988,7 @@ t.render(
                 checkPlausibility();
 
 
-                status.textContent =
+                statusEl.textContent =
                     canWrite
 
                         ? 'Änderungen werden automatisch gespeichert.'
@@ -1013,7 +1014,7 @@ t.render(
                 );
 
 
-                status.textContent =
+                statusEl.textContent =
                     'CT Fields konnten nicht geladen werden.';
 
             }
