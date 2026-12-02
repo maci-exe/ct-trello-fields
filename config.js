@@ -16,7 +16,7 @@
  *   https://maci-exe.github.io
  */
 
-window.CT_TRELLO_APP_KEY = '';
+window.CT_TRELLO_APP_KEY = 'b9a87639c85dd19f34f0d0508d17ed85';
 
 window.CT_TRELLO_APP_NAME = 'CT Fields';
 
