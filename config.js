@@ -1247,24 +1247,54 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
 (function () {
 
-    window.ctRestGetToken = function (t) {
+    /*
+     * Zwei Token-Stufen:
+     *   ctRestTokenRW  lesen + schreiben (Karten verschieben beim Befördern)
+     *   ctRestToken    nur lesen (ältere Erlaubnis)
+     *
+     * ctRestGetTokenInfo liefert { token, write }.
+     */
 
-        return t.get('member', 'private', 'ctRestToken', null)
+    window.ctRestGetTokenInfo = function (t) {
 
-            .then(function (token) {
+        return t.get('member', 'private')
 
-                if (token || !window.CT_TRELLO_APP_KEY) {
-                    return token || null;
+            .then(function (data) {
+
+                data = data || {};
+
+                if (data.ctRestTokenRW) {
+                    return { token: data.ctRestTokenRW, write: true };
                 }
 
-                return t.getRestApi().getToken().catch(function () {
-                    return null;
-                });
+                if (data.ctRestToken) {
+                    return { token: data.ctRestToken, write: false };
+                }
+
+                if (!window.CT_TRELLO_APP_KEY) {
+                    return { token: null, write: false };
+                }
+
+                return t.getRestApi().getToken()
+                    .then(function (token) {
+                        return { token: token || null, write: false };
+                    })
+                    .catch(function () {
+                        return { token: null, write: false };
+                    });
             })
 
             .catch(function () {
-                return null;
+                return { token: null, write: false };
             });
+    };
+
+
+    window.ctRestGetToken = function (t) {
+
+        return ctRestGetTokenInfo(t).then(function (info) {
+            return info.token;
+        });
     };
 
 
@@ -1273,6 +1303,9 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
         return Promise.all([
 
             t.remove('member', 'private', 'ctRestToken')
+                .catch(function () {}),
+
+            t.remove('member', 'private', 'ctRestTokenRW')
                 .catch(function () {}),
 
             Promise.resolve()
@@ -1287,6 +1320,8 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
     /*
      * Muss direkt aus einem Klick aufgerufen werden,
      * sonst blockiert der Browser das Popup.
+     * Fragt Lesen + Schreiben an (Schreiben nur fürs Verschieben
+     * von Karten beim Befördern / Rückgängig machen).
      */
 
     window.ctRestAuthorize = function (t) {
@@ -1294,7 +1329,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
         return t.getRestApi()
 
             .authorize({
-                scope: 'read',
+                scope: 'read,write',
                 expiration: 'never'
             })
 
@@ -1304,11 +1339,43 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
                     throw new Error('Kein Token erhalten');
                 }
 
-                return t.set('member', 'private', 'ctRestToken', token)
+                return t.set('member', 'private', 'ctRestTokenRW', token)
                     .then(function () {
                         return token;
                     });
             });
+    };
+
+
+    /*
+     * Karte in eine andere Spalte verschieben (ans Ende).
+     */
+
+    window.ctRestMoveCard = function (t, token, cardId, listId) {
+
+        var url =
+            'https://api.trello.com/1/cards/' +
+            encodeURIComponent(cardId) +
+            '?idList=' + encodeURIComponent(listId) +
+            '&pos=bottom' +
+            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
+            '&token=' + encodeURIComponent(token);
+
+        return fetch(url, { method: 'PUT' }).then(function (response) {
+
+            if (!response.ok) {
+
+                var error = new Error(
+                    'Trello-API antwortet mit HTTP ' + response.status
+                );
+
+                error.status = response.status;
+
+                throw error;
+            }
+
+            return response.json();
+        });
     };
 
 

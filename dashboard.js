@@ -5,7 +5,8 @@
  *   1. Kopf: Trello-Client, Konstanten, Zustand
  *   2. Datenschicht: Karten lesen und auswerten
  *      (Pflichtfelder, Plausibilität, Testzeit, IDs, Beförderung)
- *   3. Oberfläche: Rangleiter, Zu erledigen, Personalliste
+ *   3. Oberfläche: Seitenmenü mit Übersicht, Beförderungen, Testzeiten,
+ *      Daten prüfen, Personal und Forumstext
  */
 
 // appKey wird für t.getRestApi() gebraucht (Checklisten, Listenlimits)
@@ -78,13 +79,19 @@ var state = {
 
     search: '',
 
-    // Filter der Personalliste
-    filter: 'all',
+    // aktuelle Ansicht im Seitenmenü
+    view: 'start',
+
+    // Untermenü "Beförderungen" aufgeklappt
+    promoOpen: false,
+
+    // Personal: Filter und Rangfilter
+    peopleFilter: 'all',
 
     rankFilter: null,
 
-    // aufgeklappte Gruppen in "Zu erledigen"
-    expanded: {},
+    // offene Aktion: { type: 'promote' | 'extend', cardId, ... }
+    action: null,
 
     promo: null,
 
@@ -95,8 +102,22 @@ var state = {
 
     restError: '',
 
+    token: null,
+
+    // Token mit Schreibrecht (Karten verschieben)
+    canWrite: false,
+
     // listId -> Listenlimit (oder null)
-    limits: null
+    limits: null,
+
+    // Forumstext
+    forumLog: [],
+
+    template: null,
+
+    forumError: '',
+
+    tplMessage: ''
 };
 
 
@@ -2265,147 +2286,15 @@ function markUnverifiedChecklists(cards) {
 }
 
 
-
-function buildDiscordIssueText(issues) {
-
-    var lines =
-        [];
-
-
-    lines.push(
-        '**CT Auffälligkeiten**'
-    );
-
-
-    lines.push(
-
-        'Stand: ' +
-
-        new Date()
-            .toLocaleString(
-                'de-AT'
-            )
-
-    );
-
-
-    lines.push(
-        ''
-    );
-
-
-    issues.forEach(
-        function (item) {
-
-            var idText =
-                item.ctId
-
-                    ? (
-                        ' | ID ' +
-                        item.ctId
-                    )
-
-                    : '';
-
-
-            lines.push(
-
-                '**' +
-                item.card.name +
-                '**' +
-                idText
-
-            );
-
-
-            item.problems
-
-            .slice()
-
-            .sort(
-                function (
-                    a,
-                    b
-                ) {
-
-                    return (
-
-                        (
-                            b.priority ||
-                            0
-                        )
-
-                        -
-
-                        (
-                            a.priority ||
-                            0
-                        )
-
-                    );
-
-                }
-            )
-
-            .forEach(
-                function (problem) {
-
-                    var symbol =
-                        problem.severity ===
-                        'error'
-
-                            ? '🔴'
-
-                            : (
-                                problem.severity ===
-                                'warning'
-
-                                    ? '⚠️'
-
-                                    : '•'
-                            );
-
-
-                    lines.push(
-
-                        symbol +
-                        ' ' +
-                        problem.text
-
-                    );
-
-                }
-            );
-
-
-            lines.push(
-                ''
-            );
-
-        }
-    );
-
-
-    return lines
-        .join('\n')
-        .trim();
-}
-
-
-// ======================================================
-// COPY
-// ======================================================
-
-
-
 // ======================================================
 // ======================================================
 //
 //   OBERFLÄCHE
 //
-//   Rangleiter (links), Zu erledigen (rechts),
-//   Personalliste (unten). Alles wird aus state.result
-//   neu gezeichnet – keine versteckten Zwischenstände.
+//   Seitenmenü links, gewählte Ansicht rechts.
+//   Ansichten: Übersicht, Beförderungen (Möglich,
+//   Rang voll, Bald möglich, Blockiert), Testzeiten,
+//   Daten prüfen, Personal, Forumstext.
 //
 // ======================================================
 // ======================================================
@@ -2413,20 +2302,42 @@ function buildDiscordIssueText(issues) {
 
 var els = {
     summary: document.getElementById('summary'),
+    nav: document.getElementById('nav'),
     search: document.getElementById('search'),
     refresh: document.getElementById('refresh'),
     updated: document.getElementById('updated'),
     notices: document.getElementById('notices'),
     loading: document.getElementById('loading'),
     error: document.getElementById('error'),
-    content: document.getElementById('content'),
-    facts: document.getElementById('facts'),
-    ladder: document.getElementById('ladder'),
-    units: document.getElementById('units'),
-    queue: document.getElementById('queue'),
-    queueSummary: document.getElementById('queueSummary'),
-    rosterFilters: document.getElementById('rosterFilters'),
-    roster: document.getElementById('roster')
+    content: document.getElementById('content')
+};
+
+
+var PROMO_VIEWS = ['ready', 'full', 'soon', 'blocked'];
+
+var CHANGED_KEYS = ['rank', 'promotion', 'position', 'testUntil'];
+
+// Position, die nach einer Beförderung zum Rang passt
+var POSITION_BY_RANK = {
+    'lance-corporal': 'mannschaft',
+    'corporal': 'mannschaft',
+    'sergeant': 'unteroffizierebene',
+    'staff-sergeant': 'unteroffizierebene',
+    'sergeant-major': 'unteroffizierebene',
+    'lieutenant': 'fuehrungsebene',
+    'first-lieutenant': 'fuehrungsebene',
+    'captain': 'hohe-fuehrungsebene',
+    'major': 'hohe-fuehrungsebene',
+    'commander': 'hohe-fuehrungsebene'
+};
+
+var DEFAULT_TEMPLATE = {
+    h: '[list]',
+    p: '[*] {rangAlt} {name} wurde zum {rangNeu} befördert',
+    pt: '[*] {rangAlt} {name} wurde zum {rangNeu} befördert und erhält eine Testzeit bis zum {testzeit}',
+    tb: '[*] {rang} {name} hat die Testzeit bestanden',
+    tv: '[*] {rang} {name} erhält eine Verlängerung der Testzeit bis zum {testzeit}',
+    f: '[/list]'
 };
 
 
@@ -2441,14 +2352,8 @@ var els = {
         var context =
             t.getContext() || {};
 
-        if (
-            context.theme === 'dark' ||
-            context.theme === 'light'
-        ) {
-            document.documentElement.setAttribute(
-                'data-theme',
-                context.theme
-            );
+        if (context.theme === 'dark' || context.theme === 'light') {
+            document.documentElement.setAttribute('data-theme', context.theme);
         }
 
     } catch (error) {
@@ -2462,10 +2367,7 @@ var els = {
 // ======================================================
 
 function h(text) {
-
-    return escapeHtml(
-        text == null ? '' : String(text)
-    );
+    return escapeHtml(text == null ? '' : String(text));
 }
 
 
@@ -2481,8 +2383,7 @@ function tag(text, kind, title) {
 
 function shortDate(value) {
 
-    var date =
-        parseDate(value);
+    var date = parseDate(value);
 
     if (!date) {
         return '';
@@ -2495,118 +2396,178 @@ function shortDate(value) {
 }
 
 
+function isoDate(date) {
+
+    return (
+        date.getFullYear() + '-' +
+        String(date.getMonth() + 1).padStart(2, '0') + '-' +
+        String(date.getDate()).padStart(2, '0')
+    );
+}
+
+
+function isoToday() {
+    return isoDate(getToday());
+}
+
+
+function isoInDays(days) {
+
+    var date = getToday();
+
+    date.setDate(date.getDate() + days);
+
+    return isoDate(date);
+}
+
+
 function daysSince(value) {
 
-    var date =
-        parseDate(value);
+    var date = parseDate(value);
 
     if (!date) {
         return null;
     }
 
-    return Math.round(
-        (getToday().getTime() - date.getTime()) / 86400000
-    );
+    return Math.round((getToday().getTime() - date.getTime()) / 86400000);
 }
 
 
 function plural(count, one, many) {
-
     return count + ' ' + (count === 1 ? one : many);
+}
+
+
+function rankOption(rankId) {
+
+    var field = state.schema ? getField(state.schema, 'rank') : null;
+
+    return field && (field.options || []).find(function (option) {
+        return option.id === rankId;
+    });
 }
 
 
 function rankColor(rankId) {
 
-    var field =
-        state.schema
-            ? getField(state.schema, 'rank')
-            : null;
+    var option = rankOption(rankId);
 
-    var option =
-        field && (field.options || []).find(function (item) {
-            return item.id === rankId;
-        });
-
-    return option
-        ? getCtColorHex(option.color)
-        : '';
+    return option ? getCtColorHex(option.color) : '';
 }
 
 
 function rankLabel(rankId) {
 
-    var field =
-        state.schema
-            ? getField(state.schema, 'rank')
-            : null;
-
-    var option =
-        field && (field.options || []).find(function (item) {
-            return item.id === rankId;
-        });
-
-    if (!option) {
-        return '';
+    if (rankId === 'private-first-class') {
+        return 'Interessent';
     }
 
-    return option.id === 'private-first-class'
-        ? 'Interessent'
-        : option.label;
+    var option = rankOption(rankId);
+
+    return option ? option.label : '';
 }
 
 
-function optionLabel(fieldId, value) {
+function rankIndexOf(rankId) {
 
-    var field =
-        state.schema
-            ? getField(state.schema, fieldId)
-            : null;
+    var field = state.schema ? getField(state.schema, 'rank') : null;
 
-    if (!field || !value) {
-        return '';
-    }
-
-    var id =
-        ctNormalizeValue(field, value);
-
-    var option =
-        (field.options || []).find(function (item) {
-            return item.id === id;
-        });
-
-    return option
-        ? option.label
-        : String(value);
+    return field
+        ? (field.options || []).findIndex(function (option) {
+            return option.id === rankId;
+        })
+        : -1;
 }
 
 
 function abbr(rankId) {
 
-    var rank =
-        state.promo &&
-        state.promo.ranks.find(function (item) {
-            return item.id === rankId;
-        });
+    var rank = state.promo && state.promo.ranks.find(function (item) {
+        return item.id === rankId;
+    });
 
-    return (
-        rank &&
-        ctSplitAbbr(rank.abbr)[0]
-    ) || rankLabel(rankId);
+    return (rank && ctSplitAbbr(rank.abbr)[0]) || rankLabel(rankId);
 }
 
 
-function isTestProblem(problem) {
+function optionLabel(fieldId, value) {
 
-    return /^test-/.test(problem.kind || '');
+    var field = state.schema ? getField(state.schema, fieldId) : null;
+
+    if (!field || !value) {
+        return '';
+    }
+
+    var id = ctNormalizeValue(field, value);
+
+    var option = (field.options || []).find(function (item) {
+        return item.id === id;
+    });
+
+    return option ? option.label : String(value);
 }
 
 
 function dataProblems(item) {
 
     return item.problems.filter(function (problem) {
-        return !isTestProblem(problem);
+        return !/^test-/.test(problem.kind || '');
     });
+}
+
+
+function findItem(cardId) {
+
+    return state.result && state.result.items.find(function (item) {
+        return item.card.id === cardId;
+    });
+}
+
+
+function rungFor(rankId) {
+
+    return state.ladder.find(function (rung) {
+        return rung.rankId === rankId;
+    });
+}
+
+
+function sortByRankDesc(a, b) {
+
+    return (
+        rankIndexOf(b.rankId) - rankIndexOf(a.rankId) ||
+        String(a.card.name).localeCompare(String(b.card.name), 'de')
+    );
+}
+
+
+function stepHtml(fromId, toId) {
+
+    return (
+        '<span class="step">' + h(rankLabel(fromId)) +
+        '<span class="arrow" aria-label="zu">→</span>' +
+        h(rankLabel(toId)) + '</span>'
+    );
+}
+
+
+function storageGet(key) {
+
+    try {
+        return window.localStorage.getItem(key);
+    } catch (error) {
+        return null;
+    }
+}
+
+
+function storageSet(key, value) {
+
+    try {
+        window.localStorage.setItem(key, value);
+    } catch (error) {
+        // Ohne Speicher: kein Merken der Ansicht
+    }
 }
 
 
@@ -2615,33 +2576,25 @@ function dataProblems(item) {
 // ======================================================
 
 /*
- * state.rest:
- *   'ok'            Daten über REST geladen
- *   'unauthorized'  Nutzer hat noch nicht erlaubt
- *   'no-key'        kein API-Key in config.js
- *   'error'         Abruf fehlgeschlagen
+ * state.rest:     'ok' | 'unauthorized' | 'no-key' | 'error'
+ * state.canWrite: Token mit Schreibrecht vorhanden (Karten verschieben)
  */
 
 function loadRestData(cards) {
 
-    state.rest =
-        'ok';
-
-    state.restError =
-        '';
-
-    state.limits =
-        null;
+    state.rest = 'ok';
+    state.restError = '';
+    state.limits = null;
+    state.token = null;
+    state.canWrite = false;
 
 
-    var needsChecklists =
-        promoNeedsChecklists();
+    var needsChecklists = promoNeedsChecklists();
 
 
     if (!window.CT_TRELLO_APP_KEY) {
 
-        state.rest =
-            'no-key';
+        state.rest = 'no-key';
 
         if (needsChecklists) {
             markUnverifiedChecklists(cards);
@@ -2651,14 +2604,13 @@ function loadRestData(cards) {
     }
 
 
-    return ctRestGetToken(t)
+    return ctRestGetTokenInfo(t)
 
-    .then(function (token) {
+    .then(function (info) {
 
-        if (!token) {
+        if (!info.token) {
 
-            state.rest =
-                'unauthorized';
+            state.rest = 'unauthorized';
 
             if (needsChecklists) {
                 markUnverifiedChecklists(cards);
@@ -2668,13 +2620,15 @@ function loadRestData(cards) {
         }
 
 
+        state.token = info.token;
+        state.canWrite = info.write;
+
+
         return Promise.all([
 
-            needsChecklists
-                ? ctRestFetchBoardChecklists(t, token)
-                : null,
+            needsChecklists ? ctRestFetchBoardChecklists(t, info.token) : null,
 
-            ctRestFetchBoardLists(t, token)
+            ctRestFetchBoardLists(t, info.token)
 
         ])
 
@@ -2682,8 +2636,7 @@ function loadRestData(cards) {
 
             if (values[0]) {
 
-                var byCard =
-                    {};
+                var byCard = {};
 
                 values[0].forEach(function (list) {
 
@@ -2694,9 +2647,7 @@ function loadRestData(cards) {
                     byCard[list.idCard].push({
                         id: list.id,
                         name: list.name,
-                        checkItems: Array.isArray(list.checkItems)
-                            ? list.checkItems
-                            : []
+                        checkItems: Array.isArray(list.checkItems) ? list.checkItems : []
                     });
                 });
 
@@ -2706,8 +2657,7 @@ function loadRestData(cards) {
             }
 
 
-            state.limits =
-                {};
+            state.limits = {};
 
             (values[1] || []).forEach(function (list) {
 
@@ -2719,15 +2669,13 @@ function loadRestData(cards) {
 
         }, function (error) {
 
-            if (
-                error.status === 401 ||
-                error.status === 403
-            ) {
+            if (error.status === 401 || error.status === 403) {
 
                 return ctRestClearToken(t).then(function () {
 
-                    state.rest =
-                        'unauthorized';
+                    state.rest = 'unauthorized';
+                    state.token = null;
+                    state.canWrite = false;
 
                     if (needsChecklists) {
                         markUnverifiedChecklists(cards);
@@ -2741,16 +2689,10 @@ function loadRestData(cards) {
 
     .catch(function (error) {
 
-        console.error(
-            'CT Dashboard REST Error:',
-            error
-        );
+        console.error('CT Dashboard REST Error:', error);
 
-        state.rest =
-            'error';
-
-        state.restError =
-            error.message || String(error);
+        state.rest = 'error';
+        state.restError = error.message || String(error);
 
         if (needsChecklists) {
             markUnverifiedChecklists(cards);
@@ -2766,117 +2708,89 @@ function loadRestData(cards) {
 /*
  * Eine Stufe pro Rang (ohne High General), verknüpft mit
  * der passenden Spalte. Belegung = offene Karten in der
- * Spalte (wie Trello sie im Spaltenkopf zählt),
- * Limit = Listenlimit der Spalte.
+ * Spalte, Limit = Listenlimit der Spalte.
  *
- * Danach: Wer bereit ist, aber in einen vollen Rang
- * befördert würde, bekommt den Status "full".
+ * Wer bereit ist, aber in einen vollen Rang befördert
+ * würde, bekommt den Status "full".
  */
 
 function buildLadder(result, cards, lists) {
 
-    var rankField =
-        getField(state.schema, 'rank');
+    var rankField = getField(state.schema, 'rank');
 
-    var options =
-        rankField
-            ? (rankField.options || []).filter(function (option) {
-                return option.id !== 'high-general';
-            })
-            : [];
+    var options = rankField
+        ? (rankField.options || []).filter(function (option) {
+            return option.id !== 'high-general';
+        })
+        : [];
 
 
-    var counts =
-        {};
+    var counts = {};
 
     cards.forEach(function (card) {
         counts[card.idList] = (counts[card.idList] || 0) + 1;
     });
 
 
-    var rungs =
-        options.map(function (option) {
+    var rungs = options.map(function (option) {
 
-            var wanted =
-                option.id === 'private-first-class'
-                    ? 'interessenten'
-                    : String(option.label || '').trim().toLowerCase();
+        var wanted = option.id === 'private-first-class'
+            ? 'interessenten'
+            : String(option.label || '').trim().toLowerCase();
 
-
-            var list =
-                lists.find(function (item) {
-                    return normalizeListName(item.name) === wanted;
-                });
-
-
-            return {
-                rankId: option.id,
-                label: option.id === 'private-first-class'
-                    ? 'Interessenten'
-                    : option.label,
-                color: getCtColorHex(option.color),
-                listId: list ? list.id : null,
-                listNormalized: wanted,
-                count: list ? (counts[list.id] || 0) : 0,
-                limit: list && state.limits
-                    ? state.limits[list.id]
-                    : null,
-                ready: [],
-                full: [],
-                waiting: []
-            };
+        var list = lists.find(function (item) {
+            return normalizeListName(item.name) === wanted;
         });
 
+        return {
+            rankId: option.id,
+            label: option.id === 'private-first-class' ? 'Interessenten' : option.label,
+            color: getCtColorHex(option.color),
+            listId: list ? list.id : null,
+            listNormalized: wanted,
+            count: list ? (counts[list.id] || 0) : 0,
+            limit: list && state.limits ? state.limits[list.id] : null,
+            ready: [],
+            full: [],
+            waiting: []
+        };
+    });
 
-    var byRank =
-        {};
+
+    var byRank = {};
 
     rungs.forEach(function (rung) {
         byRank[rung.rankId] = rung;
     });
 
 
-    // ---------- Kapazität anwenden ----------
-
     result.items.forEach(function (item) {
 
-        var promotion =
-            item.promotion;
+        var promotion = item.promotion;
 
         if (!promotion) {
             return;
         }
 
-
-        var target =
-            byRank[promotion.toId];
+        var target = byRank[promotion.toId];
 
         if (!target) {
             return;
         }
 
+        var isFull = target.limit != null && target.count >= target.limit;
 
-        var isFull =
-            target.limit != null &&
-            target.count >= target.limit;
-
-
-        if (
-            isFull &&
-            (promotion.status === 'ready' || promotion.status === 'waiting')
-        ) {
+        if (isFull && (promotion.status === 'ready' || promotion.status === 'waiting')) {
 
             promotion.reasons.push({
                 type: 'full',
                 text: target.label + ' voll (' + target.count + '/' + target.limit + ')'
             });
 
-
             if (promotion.status === 'ready') {
                 promotion.status = 'full';
             }
         }
-
 
         if (promotion.status === 'ready') target.ready.push(item);
         if (promotion.status === 'full') target.full.push(item);
@@ -2890,24 +2804,12 @@ function buildLadder(result, cards, lists) {
 
 
 // ======================================================
-// FILTER
+// SUCHE + FILTER
 // ======================================================
-
-var FILTERS = [
-    { id: 'all', label: 'Alle' },
-    { id: 'ready', label: 'Beförderung möglich' },
-    { id: 'full', label: 'Rang voll' },
-    { id: 'waiting', label: 'Bald möglich' },
-    { id: 'blocked', label: 'Blockiert' },
-    { id: 'test', label: 'Testzeit' },
-    { id: 'issues', label: 'Datenfehler' }
-];
-
 
 function matchesSearch(item) {
 
-    var query =
-        state.search.trim().toLowerCase();
+    var query = state.search.trim().toLowerCase();
 
     if (!query) {
         return true;
@@ -2922,37 +2824,183 @@ function matchesSearch(item) {
 
 function matchesFilter(item, filter) {
 
-    var status =
-        item.promotion
-            ? item.promotion.status
-            : null;
+    var status = item.promotion ? item.promotion.status : null;
 
     switch (filter) {
         case 'ready': return status === 'ready';
         case 'full': return status === 'full';
-        case 'waiting': return status === 'waiting';
+        case 'soon': return status === 'waiting';
         case 'blocked': return status === 'blocked';
         case 'test': return !!item.testStatus;
-        case 'issues': return dataProblems(item).length > 0;
+        case 'data': return dataProblems(item).length > 0;
         default: return true;
     }
 }
 
 
-function setFilter(filter, scroll) {
+function countOf(filter) {
 
-    state.filter =
-        filter;
+    if (!state.result) {
+        return 0;
+    }
+
+    return state.result.items.filter(function (item) {
+        return matchesFilter(item, filter);
+    }).length;
+}
+
+
+function visibleItems(filter) {
+
+    return state.result.items.filter(function (item) {
+        return matchesSearch(item) && matchesFilter(item, filter);
+    });
+}
+
+
+// ======================================================
+// NAVIGATION
+// ======================================================
+
+var ICONS = {
+    start: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
+    promo: '<svg viewBox="0 0 24 24"><path d="M7 11l5-5 5 5"/><path d="M7 17l5-5 5 5"/></svg>',
+    test: '<svg viewBox="0 0 24 24"><path d="M6 3h12M6 21h12"/><path d="M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9"/></svg>',
+    data: '<svg viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.5v.01"/></svg>',
+    people: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 010 6.8M18.5 14.8c1.6.8 2.6 2.5 3 5.2"/></svg>',
+    forum: '<svg viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 011 1v11a1 1 0 01-1 1H10l-5 4V5a1 1 0 011-1z"/><path d="M8.5 9h7M8.5 12.5h4.5"/></svg>',
+    chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>'
+};
+
+
+var VIEW_TITLES = {
+    start: 'Übersicht',
+    ready: 'Beförderungen',
+    full: 'Beförderungen',
+    soon: 'Beförderungen',
+    blocked: 'Beförderungen',
+    test: 'Testzeiten',
+    data: 'Daten prüfen',
+    people: 'Personal',
+    forum: 'Forumstext'
+};
+
+
+function go(view, options) {
+
+    options = options || {};
+
+    if (!VIEW_TITLES[view]) {
+        view = 'start';
+    }
+
+    state.view = view;
+    state.action = null;
+
+    if (PROMO_VIEWS.indexOf(view) !== -1) {
+        state.promoOpen = true;
+    }
+
+    if (options.rank !== undefined) {
+        state.rankFilter = options.rank;
+    }
+
+    if (options.filter !== undefined) {
+        state.peopleFilter = options.filter;
+    }
+
+    storageSet('ctView', view);
 
     render();
 
-    if (scroll) {
-
-        document.getElementById('rosterTitle').scrollIntoView({
-            block: 'start'
-        });
-    }
+    window.scrollTo(0, 0);
 }
+
+
+function navButton(view, label, icon, count, kind, extra) {
+
+    var current =
+        state.view === view ||
+        (view === 'promo' && PROMO_VIEWS.indexOf(state.view) !== -1 && !state.promoOpen);
+
+    return (
+        '<button type="button" class="nav" data-go="' + view + '"' +
+        (current ? ' aria-current="page"' : '') +
+        (extra || '') + '>' +
+            (icon || '') +
+            '<span>' + h(label) + '</span>' +
+            (count != null && count > 0 ? '<span class="count ' + (kind || '') + '">' + count + '</span>' : '') +
+        '</button>'
+    );
+}
+
+
+function renderNav() {
+
+    var expired = state.result.items.filter(function (item) {
+        return item.testStatus && item.testStatus.id === 'expired';
+    }).length;
+
+    var sub = [
+        ['ready', 'Möglich', 'ready', 'var(--ready)'],
+        ['full', 'Rang voll', 'full', 'var(--full)'],
+        ['soon', 'Bald möglich', 'wait', 'var(--wait)'],
+        ['blocked', 'Blockiert', 'block', 'var(--block)']
+    ];
+
+
+    els.nav.innerHTML =
+        navButton('start', 'Übersicht', ICONS.start) +
+
+        '<button type="button" class="nav" data-toggle="promo" aria-expanded="' + (state.promoOpen ? 'true' : 'false') + '"' +
+        (PROMO_VIEWS.indexOf(state.view) !== -1 && !state.promoOpen ? ' aria-current="page"' : '') + '>' +
+            ICONS.promo + '<span>Beförderungen</span>' +
+            (!state.promoOpen && countOf('ready') ? '<span class="count ready">' + countOf('ready') + '</span>' : ICONS.chev) +
+        '</button>' +
+
+        (state.promoOpen
+            ? '<div class="subnav">' +
+                sub.map(function (s) {
+                    return navButton(s[0], s[1], '<span class="dot" style="background:' + s[3] + '"></span>', countOf(s[0]), s[2]);
+                }).join('') +
+              '</div>'
+            : '') +
+
+        navButton('test', 'Testzeiten', ICONS.test, countOf('test'), expired ? 'block' : 'wait') +
+        navButton('data', 'Daten prüfen', ICONS.data, countOf('data'), 'wait') +
+        navButton('people', 'Personal', ICONS.people, state.result.items.length) +
+        navButton('forum', 'Forumstext', ICONS.forum, state.forumLog.length, 'info');
+}
+
+
+els.nav.addEventListener('click', function (event) {
+
+    var toggle = event.target.closest('[data-toggle]');
+
+    if (toggle) {
+
+        state.promoOpen = !state.promoOpen;
+
+        if (state.promoOpen && PROMO_VIEWS.indexOf(state.view) === -1) {
+            go('ready');
+            return;
+        }
+
+        renderNav();
+
+        return;
+    }
+
+
+    var button = event.target.closest('[data-go]');
+
+    if (button) {
+
+        var view = button.getAttribute('data-go');
+
+        go(view, view === 'people' ? { rank: null, filter: 'all' } : {});
+    }
+});
 
 
 // ======================================================
@@ -2966,32 +3014,44 @@ function render() {
     }
 
     renderSummary();
+    renderNav();
     renderNotices();
-    renderFacts();
-    renderLadder();
-    renderUnits();
-    renderQueue();
-    renderRosterFilters();
-    renderRoster();
+
+    var views = {
+        start: renderStart,
+        ready: renderPromo,
+        full: renderPromo,
+        soon: renderPromo,
+        blocked: renderPromo,
+        test: renderTests,
+        data: renderData,
+        people: renderPeople,
+        forum: renderForum
+    };
+
+    els.content.innerHTML = (views[state.view] || renderStart)();
+
+    afterRender();
+}
+
+
+function viewHead(title, sub) {
+
+    return (
+        '<div class="view-head"><h2>' + h(title) + '</h2>' +
+        (sub ? '<p>' + sub + '</p>' : '') +
+        '</div>'
+    );
 }
 
 
 function renderSummary() {
 
-    var interessenten =
-        state.ladder.find(function (rung) {
-            return rung.rankId === 'private-first-class';
-        });
-
-    var count =
-        interessenten
-            ? interessenten.count
-            : 0;
+    var interessenten = rungFor('private-first-class');
 
     els.summary.textContent =
-        plural(state.result.memberCount, 'Mitglied', 'Mitglieder') +
-        ' und ' +
-        plural(count, 'Interessent', 'Interessenten');
+        plural(state.result.memberCount, 'Mitglied', 'Mitglieder') + ', ' +
+        plural(interessenten ? interessenten.count : 0, 'Interessent', 'Interessenten');
 }
 
 
@@ -3001,11 +3061,7 @@ function renderSummary() {
 
 function renderNotices() {
 
-    var notices =
-        [];
-
-    var needsChecklists =
-        promoNeedsChecklists();
+    var notices = [];
 
 
     if (state.rest === 'unauthorized') {
@@ -3013,9 +3069,8 @@ function renderNotices() {
         notices.push({
             kind: 'warn',
             text:
-                '<strong>Fortbildungen und Listenlimits fehlen noch.</strong> ' +
-                'Trello gibt abgehakte Checklisten-Punkte und die Belegung der Spalten nur mit deiner Erlaubnis heraus (einmalig, nur lesen).' +
-                (needsChecklists ? ' Bis dahin gilt jede Fortbildung als nicht geprüft.' : ''),
+                '<strong>Trello-Zugriff fehlt noch.</strong> ' +
+                'Für abgehakte Fortbildungen, Listenlimits und das Verschieben beim Befördern braucht CT Fields einmalig deine Erlaubnis.',
             action: 'Trello-Zugriff erlauben'
         });
     }
@@ -3025,9 +3080,7 @@ function renderNotices() {
 
         notices.push({
             kind: 'warn',
-            text:
-                '<strong>Kein Trello API-Key eingetragen.</strong> ' +
-                'Ohne <code>CT_TRELLO_APP_KEY</code> in config.js können Fortbildungen und Listenlimits nicht gelesen werden.'
+            text: '<strong>Kein Trello API-Key eingetragen.</strong> Ohne <code>CT_TRELLO_APP_KEY</code> in config.js fehlen Fortbildungen, Listenlimits und das Befördern.'
         });
     }
 
@@ -3036,9 +3089,7 @@ function renderNotices() {
 
         notices.push({
             kind: 'error',
-            text:
-                '<strong>Trello-Daten konnten nicht geladen werden:</strong> ' +
-                h(state.restError || 'Unbekannter Fehler'),
+            text: '<strong>Trello-Daten konnten nicht geladen werden:</strong> ' + h(state.restError || 'Unbekannter Fehler'),
             action: 'Zugriff neu erlauben'
         });
     }
@@ -3048,16 +3099,13 @@ function renderNotices() {
 
         notices.push({
             kind: 'info',
-            text:
-                'Es gelten die Standard-Kriterien (7 Tage Wartezeit, kein Strike, Fortbildungen). ' +
-                'Anpassen unter CT Fields im Tab Beförderungskriterien.'
+            text: 'Es gelten die Standard-Kriterien (7 Tage Wartezeit, kein Strike, Fortbildungen). Anpassen unter CT Fields im Tab Beförderungskriterien.'
         });
     }
 
 
-    var unknown = {};
     var unconfigured = {};
-    var unreadable = 0;
+    var unknown = {};
 
     state.result.items.forEach(function (item) {
 
@@ -3065,17 +3113,8 @@ function renderNotices() {
             return;
         }
 
-        item.promotion.unknownTags.forEach(function (name) {
-            unknown[name] = true;
-        });
-
-        item.promotion.unconfiguredItems.forEach(function (name) {
-            unconfigured[name] = true;
-        });
-
-        if (item.promotion.checklistUnreadable) {
-            unreadable++;
-        }
+        item.promotion.unconfiguredItems.forEach(function (name) { unconfigured[name] = true; });
+        item.promotion.unknownTags.forEach(function (name) { unknown[name] = true; });
     });
 
 
@@ -3085,10 +3124,8 @@ function renderNotices() {
             kind: 'warn',
             text:
                 'Neue Fortbildungen ohne Zuordnung: ' +
-                Object.keys(unconfigured).map(function (name) {
-                    return '<strong>' + h(name) + '</strong>';
-                }).join(', ') +
-                '. Sie zählen vorerst nach der „(ab …)“-Regel. Zuordnen unter CT Fields im Tab Beförderungskriterien.'
+                Object.keys(unconfigured).map(function (name) { return '<strong>' + h(name) + '</strong>'; }).join(', ') +
+                '. Sie zählen vorerst nach der „(ab …)“-Regel.'
         });
     }
 
@@ -3099,348 +3136,455 @@ function renderNotices() {
             kind: 'warn',
             text:
                 'Unbekannte Rang-Kürzel in Checklisten: ' +
-                Object.keys(unknown).map(function (name) {
-                    return '<strong>(ab ' + h(name) + ')</strong>';
-                }).join(', ') +
+                Object.keys(unknown).map(function (name) { return '<strong>(ab ' + h(name) + ')</strong>'; }).join(', ') +
                 '. Diese Punkte zählen vorerst als Pflicht.'
         });
     }
 
 
-    if (unreadable && state.rest === 'ok') {
+    els.notices.innerHTML = notices.map(function (notice) {
 
-        notices.push({
-            kind: 'warn',
-            text:
-                'Bei ' + plural(unreadable, 'Karte', 'Karten') +
-                ' konnten die Checklisten-Punkte nicht gelesen werden. Sie gelten als blockiert.'
-        });
-    }
+        return (
+            '<div class="notice ' + notice.kind + '"><p>' + notice.text + '</p>' +
+            (notice.action ? '<button class="btn btn-small" type="button" data-authorize>' + h(notice.action) + '</button>' : '') +
+            '</div>'
+        );
 
-
-    els.notices.innerHTML =
-        notices.map(function (notice) {
-
-            return (
-                '<div class="notice ' + notice.kind + '">' +
-                    '<p>' + notice.text + '</p>' +
-                    (
-                        notice.action
-                            ? '<button class="btn btn-small" type="button" data-action="authorize">' +
-                                h(notice.action) + '</button>'
-                            : ''
-                    ) +
-                '</div>'
-            );
-
-        }).join('');
+    }).join('');
 }
 
 
-els.notices.addEventListener('click', function (event) {
+function authorize(button) {
 
-    var button =
-        event.target.closest('[data-action="authorize"]');
-
-    if (!button || !window.CT_TRELLO_APP_KEY) {
+    if (!window.CT_TRELLO_APP_KEY) {
         return;
     }
 
+    var original = button.textContent;
 
     button.disabled = true;
     button.textContent = 'Warte auf Trello…';
-
 
     // Muss direkt aus dem Klick kommen, sonst blockiert der Browser das Popup
     ctRestAuthorize(t)
 
     .then(function () {
-        return load({ silent: true });
+        return load();
     })
 
     .catch(function (error) {
 
-        console.error(
-            'CT Dashboard Authorize Error:',
-            error
-        );
+        console.error('CT Dashboard Authorize Error:', error);
 
         button.disabled = false;
-        button.textContent = 'Abgebrochen. Erneut versuchen';
+        button.textContent = original === 'Warte auf Trello…' ? 'Erneut versuchen' : original;
     });
-});
-
-
-// ======================================================
-// RENDER: KENNZAHLEN
-// ======================================================
-
-function renderFacts() {
-
-    var items =
-        state.result.items;
-
-
-    function count(filter) {
-
-        return items.filter(function (item) {
-            return matchesFilter(item, filter);
-        }).length;
-    }
-
-
-    var expired =
-        items.filter(function (item) {
-            return item.testStatus && item.testStatus.id === 'expired';
-        }).length;
-
-
-    var facts = [
-        { filter: 'all', kind: 'info', value: state.result.memberCount, label: 'Mitglieder', always: true },
-        { filter: 'ready', kind: 'ready', value: count('ready'), label: 'Beförderung möglich' },
-        { filter: 'full', kind: 'full', value: count('full'), label: 'bereit, Rang voll' },
-        { filter: 'waiting', kind: 'wait', value: count('waiting'), label: 'bald möglich' },
-        { filter: 'test', kind: expired ? 'block' : 'wait', value: count('test'),
-            label: expired ? 'Testzeiten, ' + expired + ' abgelaufen' : (count('test') === 1 ? 'Testzeit läuft' : 'Testzeiten laufen') },
-        { filter: 'issues', kind: 'block', value: count('issues'), label: 'mit Datenfehlern' }
-    ];
-
-
-    els.facts.innerHTML =
-        facts
-            .filter(function (fact) {
-                return fact.always || fact.value > 0;
-            })
-            .map(function (fact) {
-
-                return (
-                    '<button type="button" class="fact ' + fact.kind + '" data-filter="' + fact.filter + '"' +
-                    ' aria-pressed="' + (state.filter === fact.filter && !state.rankFilter ? 'true' : 'false') + '">' +
-                        '<strong>' + fact.value + '</strong>' +
-                        '<span>' + h(fact.label) + '</span>' +
-                    '</button>'
-                );
-
-            }).join('');
 }
 
 
-els.facts.addEventListener('click', function (event) {
+document.addEventListener('click', function (event) {
 
-    var button =
-        event.target.closest('[data-filter]');
+    var button = event.target.closest('[data-authorize]');
 
-    if (!button) {
-        return;
+    if (button) {
+        authorize(button);
     }
-
-    state.rankFilter = null;
-
-    setFilter(button.getAttribute('data-filter'), true);
 });
 
 
 // ======================================================
-// RENDER: RANGLEITER
+// ANSICHT: ÜBERSICHT
 // ======================================================
 
 var PIP_LIMIT = 12;
 
 
-function renderLadder() {
+function capacityHtml(rung) {
 
-    els.ladder.innerHTML =
+    var limit = rung.limit;
+    var count = rung.count;
+
+    if (limit == null) {
+        return '<span></span>';
+    }
+
+    if (limit > PIP_LIMIT) {
+
+        return (
+            '<span class="meter" aria-hidden="true"><span style="width:' +
+            Math.min(100, Math.round(count / limit * 100)) + '%"></span></span>'
+        );
+    }
+
+    var pips = [];
+
+    for (var i = 0; i < Math.max(limit, count); i++) {
+        pips.push('<span class="pip' + (i >= count ? ' free' : '') + (i >= limit ? ' over' : '') + '"></span>');
+    }
+
+    return '<span class="pips" aria-hidden="true">' + pips.join('') + '</span>';
+}
+
+
+function renderStart() {
+
+    var ready = countOf('ready');
+    var full = countOf('full');
+    var tests = countOf('test');
+    var data = countOf('data');
+
+    var expired = state.result.items.filter(function (item) {
+        return item.testStatus && item.testStatus.id === 'expired';
+    }).length;
+
+    var interessenten = rungFor('private-first-class');
+
+
+    var tiles =
+        '<div class="tiles">' +
+            tile('people', 'info', 'Mitglieder', state.result.memberCount,
+                plural(interessenten ? interessenten.count : 0, 'Interessent', 'Interessenten') + ' dazu') +
+            tile('ready', 'ready', 'Beförderung möglich', ready,
+                full ? plural(full, 'weiterer', 'weitere') + ' ohne Platz' : 'alle Kriterien erfüllt') +
+            tile('test', expired ? 'block' : 'wait', 'Testzeiten', tests,
+                expired ? expired + ' abgelaufen' : 'keine abgelaufen') +
+            tile('data', data ? 'wait' : 'info', 'Datenfehler', data,
+                data ? 'Karten prüfen' : 'alles vollständig') +
+        '</div>';
+
+
+    var ranks =
+        '<section class="panel"><div class="panel-head"><div><h3>Ränge</h3>' +
+        '<p>Belegung laut Listenlimit. Klick zeigt die Personen.</p></div></div>' +
+        '<div class="rank-list">' +
         state.ladder.map(function (rung) {
 
-            var limit = rung.limit;
-            var count = rung.count;
-
-            var over = limit != null && count > limit;
-            var full = limit != null && count >= limit;
-
-
-            // ---------- Belegung ----------
-
-            var capacity = '';
-
-            if (limit != null && limit <= PIP_LIMIT) {
-
-                var pips = [];
-
-                for (var i = 0; i < Math.max(limit, count); i++) {
-
-                    pips.push(
-                        '<span class="pip' +
-                        (i >= count ? ' empty' : '') +
-                        (i >= limit ? ' over' : '') +
-                        '"></span>'
-                    );
-                }
-
-                capacity = '<span class="pips" aria-hidden="true">' + pips.join('') + '</span>';
-
-            } else if (limit != null) {
-
-                capacity =
-                    '<span class="meter" aria-hidden="true"><span style="width:' +
-                    Math.min(100, Math.round(count / limit * 100)) +
-                    '%"></span></span>';
-            }
-
-
-            var countText =
-                limit != null
-                    ? count + '/' + limit
-                    : String(count);
-
-
-            // ---------- Anwärter auf diese Stufe ----------
-
-            var tags = [];
-
-            if (rung.ready.length) {
-                tags.push(tag(plural(rung.ready.length, 'Anwärter', 'Anwärter') + ' bereit', 'ready'));
-            }
-
-            if (rung.full.length) {
-                tags.push(tag(plural(rung.full.length, 'Anwärter', 'Anwärter') + ' ohne Platz', 'full'));
-            }
-
-            if (rung.waiting.length) {
-                tags.push(tag(rung.waiting.length + ' bald', 'wait'));
-            }
-
-            if (over) {
-                tags.push(tag((count - limit) + ' über Limit', 'block'));
-            } else if (full && limit != null && rung.rankId !== 'private-first-class') {
-                tags.push(tag('voll', 'full'));
-            } else if (limit != null && rung.ready.length > limit - count) {
-                tags.push(tag(plural(limit - count, 'Platz', 'Plätze') + ' frei', 'info'));
-            }
-
-
-            var label =
-                rung.label + ': ' + countText +
-                (limit != null ? ' belegt' : ' Karten');
-
+            var over = rung.limit != null && rung.count > rung.limit;
+            var isFull = rung.limit != null && rung.count >= rung.limit && rung.limit <= PIP_LIMIT;
 
             return (
-                '<li class="rung">' +
-                    '<button type="button" class="rung-btn" data-rank="' + h(rung.rankId) + '"' +
-                    ' style="--rank-color:' + h(rung.color) + '"' +
-                    ' aria-pressed="' + (state.rankFilter === rung.rankId ? 'true' : 'false') + '"' +
-                    ' aria-label="' + h(label) + '">' +
-                        '<span class="rung-dot"></span>' +
-                        '<span class="rung-name">' + h(rung.label) + '</span>' +
-                        '<span class="rung-count' + (over ? ' is-over' : full ? ' is-full' : '') + '">' + countText + '</span>' +
-                        capacity +
-                        '<span class="rung-tags">' + tags.join('') + '</span>' +
-                    '</button>' +
-                '</li>'
+                '<button type="button" class="rank-line" data-rank="' + h(rung.rankId) + '" style="--rank-color:' + h(rung.color) + '">' +
+                    '<span class="rank-dot"></span>' +
+                    '<span class="rank-name">' + h(rung.label) + '</span>' +
+                    capacityHtml(rung) +
+                    '<span class="rank-count' + (over ? ' is-over' : isFull ? ' is-full' : '') + '">' +
+                        (rung.limit != null ? rung.count + '/' + rung.limit : rung.count) +
+                    '</span>' +
+                '</button>'
             );
 
-        }).join('');
-}
+        }).join('') +
+        '</div></section>';
 
 
-els.ladder.addEventListener('click', function (event) {
+    var units = (state.result.units || []).filter(function (unit) { return unit.count > 0; });
 
-    var button =
-        event.target.closest('[data-rank]');
+    var max = Math.max.apply(null, units.map(function (unit) { return unit.count; }).concat([1]));
 
-    if (!button) {
-        return;
-    }
+    var unitPanel =
+        '<section class="panel"><div class="panel-head"><h3>Untereinheiten</h3></div>' +
+        (units.length
+            ? '<div class="unit-list">' + units.map(function (unit) {
+                return (
+                    '<div class="unit-line" style="--rank-color:' + h(getCtColorHex(unit.color)) + '">' +
+                        '<span>' + h(unit.label) + '</span>' +
+                        '<span class="meter"><span style="width:' + Math.round(unit.count / max * 100) + '%"></span></span>' +
+                        '<b>' + unit.count + '</b>' +
+                    '</div>'
+                );
+            }).join('') + '</div>'
+            : '<div class="empty">Noch keiner Untereinheit zugeordnet.</div>') +
+        '</section>';
 
-    var rank =
-        button.getAttribute('data-rank');
-
-    state.rankFilter =
-        state.rankFilter === rank
-            ? null
-            : rank;
-
-    state.filter = 'all';
-
-    render();
-});
-
-
-// ======================================================
-// RENDER: UNTEREINHEITEN
-// ======================================================
-
-function renderUnits() {
-
-    var units =
-        (state.result.units || []).filter(function (unit) {
-            return unit.count > 0;
-        });
-
-    if (!units.length) {
-
-        els.units.hidden = true;
-
-        return;
-    }
-
-
-    els.units.hidden = false;
-
-
-    var max =
-        Math.max.apply(null, units.map(function (unit) {
-            return unit.count;
-        }));
-
-
-    els.units.innerHTML =
-        '<h3>Untereinheiten</h3>' +
-        units.map(function (unit) {
-
-            return (
-                '<div class="unit-row" style="--rank-color:' + h(getCtColorHex(unit.color)) + '">' +
-                    '<span>' + h(unit.label) + '</span>' +
-                    '<span class="meter"><span style="width:' + Math.round(unit.count / max * 100) + '%"></span></span>' +
-                    '<b>' + unit.count + '</b>' +
-                '</div>'
-            );
-
-        }).join('');
-}
-
-
-// ======================================================
-// RENDER: ZU ERLEDIGEN
-// ======================================================
-
-var GROUP_LIMIT = 6;
-
-
-function promotionStep(promotion) {
 
     return (
-        '<span class="step">' + h(promotion.fromLabel) +
-        '<span class="arrow" aria-label="zu">→</span>' + h(promotion.toLabel) + '</span>'
-    );
-}
-
-
-function entry(item, what, tags, detail) {
-
-    return (
-        '<div class="entry" role="button" tabindex="0" data-card="' + h(item.card.id) + '">' +
-            '<span class="entry-name">' + h(item.card.name) +
-                (item.ctId ? '<span class="entry-id">' + h(item.ctId) + '</span>' : '') +
-            '</span>' +
-            '<span class="entry-what">' + what +
-                (detail ? '<span class="entry-detail">' + detail + '</span>' : '') +
-            '</span>' +
-            '<span class="entry-tags">' + tags.join('') + '</span>' +
+        viewHead('Übersicht') +
+        tiles +
+        '<div class="start-grid">' +
+            '<div>' + ranks + '</div>' +
+            '<div>' + nextPanel() + unitPanel + '</div>' +
         '</div>'
     );
 }
 
+
+function tile(view, kind, label, value, sub) {
+
+    return (
+        '<button type="button" class="tile ' + kind + '" data-go="' + view + '">' +
+            '<span>' + h(label) + '</span>' +
+            '<strong>' + value + '</strong>' +
+            '<small>' + h(sub) + '</small>' +
+        '</button>'
+    );
+}
+
+
+function nextPanel() {
+
+    var rows = [];
+
+
+    state.result.items.filter(function (item) {
+        return item.testStatus && item.testStatus.id === 'expired';
+    }).forEach(function (item) {
+        rows.push({ item: item, what: 'Testzeit seit ' + plural(Math.abs(item.testStatus.days), 'Tag', 'Tagen') + ' abgelaufen', tag: tag('entscheiden', 'block'), go: 'test' });
+    });
+
+
+    visibleItems('ready').sort(sortByRankDesc).forEach(function (item) {
+        rows.push({ item: item, what: stepHtml(item.promotion.fromId, item.promotion.toId), tag: tag('befördern', 'ready'), go: 'ready', html: true });
+    });
+
+
+    state.result.items.filter(function (item) {
+        return item.problems.some(function (problem) { return problem.kind === 'duplicate'; });
+    }).forEach(function (item) {
+        rows.push({ item: item, what: 'ID ' + item.ctId + ' doppelt vergeben', tag: tag('korrigieren', 'wait'), go: 'data' });
+    });
+
+
+    var shown = rows.slice(0, 6);
+
+
+    return (
+        '<section class="panel"><div class="panel-head"><div><h3>Als Nächstes</h3>' +
+        (rows.length > shown.length ? '<p>' + rows.length + ' offene Punkte, die wichtigsten zuerst</p>' : '') +
+        '</div></div>' +
+        (shown.length
+            ? shown.map(function (row) {
+                return (
+                    '<div class="entry clickable" data-go="' + row.go + '" role="button" tabindex="0" style="grid-template-columns:150px minmax(0,1fr) auto">' +
+                        '<span class="entry-name">' + h(row.item.card.name) + '</span>' +
+                        '<span class="entry-what">' + (row.html ? row.what : h(row.what)) + '</span>' +
+                        '<span class="entry-side">' + row.tag + '</span>' +
+                    '</div>'
+                );
+            }).join('')
+            : '<div class="empty">Nichts offen. Keine Beförderung fällig, keine Testzeit abgelaufen, keine doppelten IDs.</div>') +
+        '</section>'
+    );
+}
+
+
+// ======================================================
+// ANSICHT: BEFÖRDERUNGEN
+// ======================================================
+
+var PROMO_INFO = {
+    ready: 'Alle Kriterien erfüllt und im Zielrang ist Platz.',
+    full: 'Alle Kriterien erfüllt, aber der Zielrang ist laut Listenlimit voll.',
+    soon: 'Es fehlt nur noch Zeit: Wartezeit oder Testzeit.',
+    blocked: 'Mindestens ein Kriterium ist offen.'
+};
+
+
+function renderPromo() {
+
+    var view = state.view;
+
+    var segment =
+        '<div class="segment" role="group" aria-label="Beförderungsstatus">' +
+        [['ready', 'Möglich'], ['full', 'Rang voll'], ['soon', 'Bald möglich'], ['blocked', 'Blockiert']].map(function (s) {
+            return (
+                '<button type="button" data-go="' + s[0] + '" aria-pressed="' + (view === s[0] ? 'true' : 'false') + '">' +
+                h(s[1]) + '<span class="n">' + countOf(s[0]) + '</span></button>'
+            );
+        }).join('') +
+        '</div>';
+
+
+    var items = visibleItems(view);
+
+    if (view === 'soon') {
+        items.sort(function (a, b) { return a.promotion.earliest.localeCompare(b.promotion.earliest); });
+    } else if (view === 'blocked') {
+        items.sort(function (a, b) {
+            return blockingCount(a) - blockingCount(b) || sortByRankDesc(a, b);
+        });
+    } else {
+        items.sort(sortByRankDesc);
+    }
+
+
+    var writeNotice = '';
+
+    if (view === 'ready' && items.length && state.rest === 'ok' && !state.canWrite) {
+
+        writeNotice =
+            '<div class="notice info"><p><strong>Zum Befördern fehlt der Schreibzugriff.</strong> ' +
+            'CT Fields verschiebt die Karte dabei in die neue Spalte. Dafür braucht es einmalig eine erweiterte Erlaubnis.</p>' +
+            '<button class="btn btn-small" type="button" data-authorize>Schreibzugriff erlauben</button></div>';
+    }
+
+
+    return (
+        viewHead('Beförderungen', h(PROMO_INFO[view])) +
+        segment +
+        writeNotice +
+        '<section class="panel">' +
+        (items.length
+            ? items.map(function (item) { return promoEntry(item, view); }).join('')
+            : '<div class="empty">' + (state.search ? 'Niemand passt zu „' + h(state.search) + '“.' : emptyText(view)) + '</div>') +
+        '</section>'
+    );
+}
+
+
+function emptyText(view) {
+
+    return {
+        ready: 'Gerade ist niemand beförderbar.',
+        full: 'Niemand wartet auf einen freien Platz.',
+        soon: 'Niemand wartet nur noch auf Zeit.',
+        blocked: 'Niemand ist blockiert.'
+    }[view];
+}
+
+
+function blockingCount(item) {
+
+    return item.promotion.reasons.filter(function (reason) {
+        return reason.type !== 'wait' && reason.type !== 'full';
+    }).length * 100 + item.promotion.missingTrainings.length;
+}
+
+
+function promoEntry(item, view) {
+
+    var promotion = item.promotion;
+    var side = [];
+    var detail = '';
+
+
+    if (view === 'ready') {
+
+        side.push(tag(promotion.earliest ? 'seit ' + shortDate(promotion.earliest) : 'jetzt', 'ready'));
+
+        side.push(
+            '<button type="button" class="btn btn-small primary" data-promote="' + h(item.card.id) + '">Befördern</button>'
+        );
+    }
+
+
+    if (view === 'full') {
+
+        promotion.reasons.forEach(function (reason) {
+            if (reason.type === 'full') side.push(tag(reason.text, 'full'));
+        });
+    }
+
+
+    if (view === 'soon') {
+
+        side.push(tag('ab ' + shortDate(promotion.earliest), 'wait'));
+
+        promotion.reasons.forEach(function (reason) {
+            if (reason.type === 'test') side.push(tag(reason.text, 'info'));
+            if (reason.type === 'full') side.push(tag(reason.text, 'full'));
+        });
+    }
+
+
+    if (view === 'blocked') {
+
+        promotion.reasons.forEach(function (reason) {
+
+            if (reason.type === 'wait' || reason.type === 'full') {
+                return;
+            }
+
+            side.push(tag(reason.type === 'strike' ? 'Strike: ' + reason.text : reason.text, reason.type === 'test' ? 'info' : 'block'));
+        });
+
+        if (promotion.missingTrainings.length) {
+            detail = 'Offen: ' + promotion.missingTrainings.join(', ');
+        }
+    }
+
+
+    var isOpen =
+        state.action &&
+        state.action.type === 'promote' &&
+        state.action.cardId === item.card.id;
+
+
+    return (
+        '<div class="entry">' +
+            '<span class="entry-name"><a class="link" href="#" data-card="' + h(item.card.id) + '">' + h(item.card.name) + '</a>' +
+                (item.ctId ? '<span class="entry-id">' + h(item.ctId) + '</span>' : '') + '</span>' +
+            '<span class="entry-what">' + stepHtml(promotion.fromId, promotion.toId) +
+                (detail ? '<span class="entry-detail">' + h(detail) + '</span>' : '') + '</span>' +
+            '<span class="entry-side">' + side.join('') + '</span>' +
+            (isOpen ? promoteForm(item) : '') +
+        '</div>'
+    );
+}
+
+
+function promoteForm(item) {
+
+    var promotion = item.promotion;
+    var target = rungFor(promotion.toId);
+    var values = item.values;
+
+    var positionField = getField(state.schema, 'position');
+    var newPosition = POSITION_BY_RANK[promotion.toId];
+
+    var positionKnown =
+        positionField &&
+        newPosition &&
+        (positionField.options || []).some(function (option) { return option.id === newPosition; });
+
+    var oldPosition = values.position ? optionLabel('position', values.position) : '';
+    var newPositionLabel = positionKnown ? optionLabel('position', newPosition) : oldPosition;
+
+    var action = state.action;
+
+
+    function change(label, oldValue, newValue) {
+
+        return (
+            '<dt>' + h(label) + '</dt><dd>' +
+            (oldValue && oldValue !== newValue ? '<span class="old">' + h(oldValue) + '</span>' : '') +
+            h(newValue || '–') + '</dd>'
+        );
+    }
+
+
+    return (
+        '<div class="action" data-action-panel>' +
+            '<h3>' + h(item.card.name) + ' befördern</h3>' +
+            '<dl class="changes">' +
+                change('Rang', rankLabel(promotion.fromId), rankLabel(promotion.toId)) +
+                change('Spalte', item.list.name.replace(/↓/g, '').trim(), target && target.listId ? target.label : 'keine passende Spalte') +
+                change('Position', oldPosition, newPositionLabel) +
+                change('Letzte Beförderung', values.promotion ? formatDate(values.promotion) : '', formatDate(isoToday())) +
+                change('Testzeit', values.testUntil ? formatDate(values.testUntil) : '', action.test ? 'bis ' + formatDate(action.testUntil) : 'keine') +
+            '</dl>' +
+            '<div class="test-pick">' +
+                '<label><input type="checkbox" data-test-toggle' + (action.test ? ' checked' : '') + '> Testzeit vergeben</label>' +
+                (action.test
+                    ? '<input type="date" data-test-date value="' + h(action.testUntil) + '" aria-label="Testzeit bis">' +
+                      '<button type="button" class="btn btn-small" data-test-days="7">7 Tage</button>' +
+                      '<button type="button" class="btn btn-small" data-test-days="14">14 Tage</button>' +
+                      '<button type="button" class="btn btn-small" data-test-days="30">30 Tage</button>'
+                    : '') +
+            '</div>' +
+            '<div class="action-buttons">' +
+                '<button type="button" class="btn primary" data-confirm-promote' + (action.busy ? ' disabled' : '') + '>' +
+                    (action.busy ? 'Wird befördert…' : 'Befördern') + '</button>' +
+                '<button type="button" class="btn" data-cancel' + (action.busy ? ' disabled' : '') + '>Abbrechen</button>' +
+                (action.error ? '<span class="action-error">' + h(action.error) + '</span>' : '') +
+            '</div>' +
+        '</div>'
+    );
+}
+
+
+// ======================================================
+// ANSICHT: TESTZEITEN
+// ======================================================
 
 function testText(item) {
 
@@ -3455,547 +3599,161 @@ function testText(item) {
         return 'endet heute';
     }
 
-    return 'endet in ' + plural(days, 'Tag', 'Tagen');
+    return status.id === 'soon'
+        ? 'endet in ' + plural(days, 'Tag', 'Tagen')
+        : 'noch ' + plural(days, 'Tag', 'Tage');
 }
 
 
-function renderQueue() {
+function renderTests() {
 
-    var items =
-        state.result.items.filter(matchesSearch);
-
-
-    function byStatus(status) {
-
-        return items.filter(function (item) {
-            return item.promotion && item.promotion.status === status;
-        });
-    }
-
-
-    var groups = [];
-
-
-    // ---------- Beförderung möglich ----------
-
-    groups.push({
-        id: 'ready',
-        kind: 'ready',
-        title: 'Beförderung möglich',
-        copy: true,
-        items: byStatus('ready').sort(sortByRankDesc),
-        row: function (item) {
-
-            var promotion = item.promotion;
-
-            return entry(
-                item,
-                promotionStep(promotion),
-                [tag(promotion.earliest ? 'seit ' + shortDate(promotion.earliest) : 'jetzt', 'ready')]
-            );
-        }
+    var items = visibleItems('test').sort(function (a, b) {
+        return a.testStatus.days - b.testStatus.days;
     });
 
-
-    // ---------- Bereit, Rang voll ----------
-
-    groups.push({
-        id: 'full',
-        kind: 'full',
-        title: 'Bereit, aber Zielrang voll',
-        items: byStatus('full').sort(sortByRankDesc),
-        row: function (item) {
-
-            var promotion = item.promotion;
-
-            var full = promotion.reasons.find(function (reason) {
-                return reason.type === 'full';
-            });
-
-            return entry(
-                item,
-                promotionStep(promotion),
-                [tag(full ? full.text : 'Rang voll', 'full')]
-            );
-        }
-    });
-
-
-    // ---------- Testzeit abgelaufen / endet bald ----------
-
-    var tests =
-        items.filter(function (item) {
-            return item.testStatus && item.testStatus.id !== 'running';
-        }).sort(function (a, b) {
-            return a.testStatus.days - b.testStatus.days;
-        });
-
-    groups.push({
-        id: 'test',
-        kind: 'block',
-        title: 'Testzeit abgelaufen oder endet bald',
-        items: tests,
-        row: function (item) {
-
-            return entry(
-                item,
-                h(rankLabel(item.rankId) || item.list.name) + ', Testzeit bis ' + h(formatDate(item.values.testUntil)),
-                [tag(testText(item), item.testStatus.id === 'expired' ? 'block' : 'wait')]
-            );
-        }
-    });
-
-
-    // ---------- Bald möglich ----------
-
-    groups.push({
-        id: 'waiting',
-        kind: 'wait',
-        title: 'Bald beförderbar',
-        copy: false,
-        items: byStatus('waiting').sort(function (a, b) {
-            return a.promotion.earliest.localeCompare(b.promotion.earliest);
-        }),
-        row: function (item) {
-
-            var promotion = item.promotion;
-
-            var tags = [tag('ab ' + shortDate(promotion.earliest), 'wait')];
-
-            promotion.reasons.forEach(function (reason) {
-
-                if (reason.type === 'test') tags.push(tag(reason.text, 'info'));
-                if (reason.type === 'full') tags.push(tag(reason.text, 'full'));
-            });
-
-            return entry(item, promotionStep(promotion), tags);
-        }
-    });
-
-
-    // ---------- Datenfehler ----------
-
-    groups.push({
-        id: 'issues',
-        kind: 'info',
-        title: 'Daten prüfen',
-        copyIssues: true,
-        items: items.filter(function (item) {
-            return dataProblems(item).length > 0;
-        }).sort(function (a, b) {
-            return getItemPriority(b) - getItemPriority(a);
-        }),
-        row: function (item) {
-
-            var problems = dataProblems(item);
-
-            return entry(
-                item,
-                h(rankLabel(item.rankId) || item.list.name),
-                problems.slice(0, 3).map(function (problem) {
-                    return tag(problem.text, problem.severity === 'error' ? 'block' : problem.severity === 'warning' ? 'wait' : '');
-                }).concat(problems.length > 3 ? [tag('+' + (problems.length - 3))] : [])
-            );
-        }
-    });
-
-
-    var visible =
-        groups.filter(function (group) {
-            return group.items.length > 0;
-        });
-
-
-    var blocked =
-        byStatus('blocked').length;
-
-
-    var open =
-        visible.reduce(function (sum, group) {
-            return sum + group.items.length;
-        }, 0);
-
-
-    els.queueSummary.textContent =
-        open
-            ? plural(open, 'Eintrag', 'Einträge') + (state.search ? ' passend zur Suche' : '')
-            : '';
-
-
-    if (!visible.length) {
-
-        els.queue.innerHTML =
-            '<div class="queue-empty">' +
-            (state.search
-                ? 'Keine offenen Punkte zu „' + h(state.search) + '“.'
-                : 'Nichts offen. Keine Beförderung fällig, keine Testzeit läuft ab, alle Daten sind vollständig.') +
-            '</div>';
-
-    } else {
-
-        els.queue.innerHTML =
-            visible.map(function (group) {
-
-                var expanded = !!state.expanded[group.id];
-
-                var shown =
-                    expanded
-                        ? group.items
-                        : group.items.slice(0, GROUP_LIMIT);
-
-                var rest =
-                    group.items.length - shown.length;
-
-                return (
-                    '<div class="queue-group ' + group.kind + '">' +
-                        '<div class="group-head">' +
-                            '<h3>' + h(group.title) + ' <span class="count">' + group.items.length + '</span></h3>' +
-                            (group.copy ? '<button type="button" class="btn btn-small" data-copy="promotions">Für Discord kopieren</button>' : '') +
-                            (group.copyIssues ? '<button type="button" class="btn btn-small" data-copy="issues">Für Discord kopieren</button>' : '') +
-                        '</div>' +
-                        shown.map(group.row).join('') +
-                        (rest > 0
-                            ? '<button type="button" class="more" data-expand="' + group.id + '">Alle ' + group.items.length + ' anzeigen</button>'
-                            : expanded && group.items.length > GROUP_LIMIT
-                                ? '<button type="button" class="more" data-expand="' + group.id + '">Weniger anzeigen</button>'
-                                : '') +
-                    '</div>'
-                );
-
-            }).join('');
-    }
-
-
-    if (blocked) {
-
-        els.queue.innerHTML +=
-            '<div class="queue-foot">' +
-                plural(blocked, 'Anwärter ist', 'Anwärter sind') + ' blockiert, etwa durch Strike oder offene Fortbildungen. ' +
-                '<button type="button" class="more" data-filter="blocked">Gründe in der Personalliste ansehen</button>' +
-            '</div>';
-    }
-}
-
-
-els.queue.addEventListener('click', function (event) {
-
-    var expand =
-        event.target.closest('[data-expand]');
-
-    if (expand) {
-
-        var id = expand.getAttribute('data-expand');
-
-        state.expanded[id] = !state.expanded[id];
-
-        renderQueue();
-
-        return;
-    }
-
-
-    var filter =
-        event.target.closest('[data-filter]');
-
-    if (filter) {
-
-        state.rankFilter = null;
-
-        setFilter(filter.getAttribute('data-filter'), true);
-
-        return;
-    }
-
-
-    var copy =
-        event.target.closest('[data-copy]');
-
-    if (copy) {
-
-        var text =
-            copy.getAttribute('data-copy') === 'issues'
-                ? buildDiscordIssueText(
-                    state.result.issues.filter(function (item) {
-                        return dataProblems(item).length > 0 && matchesSearch(item);
-                    })
-                )
-                : buildPromotionText();
-
-        copyText(text)
-            .then(function () { flash(copy, 'Kopiert'); })
-            .catch(function () { flash(copy, 'Kopieren fehlgeschlagen'); });
-
-        return;
-    }
-
-
-    var card =
-        event.target.closest('[data-card]');
-
-    if (card) {
-        openCardById(card.getAttribute('data-card'));
-    }
-});
-
-
-els.queue.addEventListener('keydown', function (event) {
-
-    if (event.key !== 'Enter' && event.key !== ' ') {
-        return;
-    }
-
-    var card =
-        event.target.closest('.entry[data-card]');
-
-    if (card) {
-
-        event.preventDefault();
-
-        openCardById(card.getAttribute('data-card'));
-    }
-});
-
-
-function flash(button, text) {
-
-    var original =
-        button.textContent;
-
-    button.textContent = text;
-
-    setTimeout(function () {
-        button.textContent = original;
-    }, 1600);
-}
-
-
-function openCardById(cardId) {
-
-    var item =
-        state.result.items.find(function (entry) {
-            return entry.card.id === cardId;
-        });
-
-    if (item) {
-        openCard(item.card);
-    }
-}
-
-
-function rankIndexOf(item) {
-
-    var field =
-        getField(state.schema, 'rank');
-
-    return field
-        ? (field.options || []).findIndex(function (option) {
-            return option.id === item.rankId;
-        })
-        : -1;
-}
-
-
-function sortByRankDesc(a, b) {
 
     return (
-        rankIndexOf(b) - rankIndexOf(a) ||
-        String(a.card.name).localeCompare(String(b.card.name), 'de')
+        viewHead('Testzeiten', 'Abgelaufene zuerst. „Bestanden“ und „Verlängern“ landen automatisch im Forumstext.') +
+        '<section class="panel">' +
+        (items.length
+            ? items.map(testEntry).join('')
+            : '<div class="empty">' + (state.search ? 'Niemand passt zu „' + h(state.search) + '“.' : 'Gerade läuft keine Testzeit.') + '</div>') +
+        '</section>'
+    );
+}
+
+
+function testEntry(item) {
+
+    var status = item.testStatus;
+    var kind = status.id === 'expired' ? 'block' : status.id === 'soon' ? 'wait' : 'info';
+    var color = kind === 'block' ? 'var(--block)' : kind === 'wait' ? 'var(--wait)' : 'var(--info)';
+
+    // Fortschritt: 30 Tage als Bezug, abgelaufen = voll
+    var progress = status.id === 'expired' ? 100 : Math.max(4, Math.min(100, Math.round(100 - status.days / 30 * 100)));
+
+    var isOpen = state.action && state.action.type === 'extend' && state.action.cardId === item.card.id;
+    var action = state.action;
+
+
+    return (
+        '<div class="entry">' +
+            '<span class="entry-name"><a class="link" href="#" data-card="' + h(item.card.id) + '">' + h(item.card.name) + '</a>' +
+                '<span class="entry-detail quiet">' + h(rankLabel(item.rankId) || item.list.name) + ', bis ' + h(formatDate(item.values.testUntil)) + '</span></span>' +
+            '<span class="entry-what"><span class="progress"><span style="width:' + progress + '%;background:' + color + '"></span></span></span>' +
+            '<span class="entry-side">' +
+                tag(testText(item), kind) +
+                '<button type="button" class="btn btn-small" data-test-pass="' + h(item.card.id) + '">Bestanden</button>' +
+                '<button type="button" class="btn btn-small" data-test-extend="' + h(item.card.id) + '">Verlängern</button>' +
+            '</span>' +
+            (isOpen
+                ? '<div class="action test" data-action-panel>' +
+                    '<h3>Testzeit von ' + h(item.card.name) + ' verlängern</h3>' +
+                    '<div class="test-pick">' +
+                        '<span>Neu bis</span>' +
+                        '<input type="date" data-test-date value="' + h(action.testUntil) + '" aria-label="Neue Testzeit bis">' +
+                        '<button type="button" class="btn btn-small" data-test-days="7">+7 Tage</button>' +
+                        '<button type="button" class="btn btn-small" data-test-days="14">+14 Tage</button>' +
+                    '</div>' +
+                    '<div class="action-buttons">' +
+                        '<button type="button" class="btn primary" data-confirm-extend' + (action.busy ? ' disabled' : '') + '>Verlängern</button>' +
+                        '<button type="button" class="btn" data-cancel>Abbrechen</button>' +
+                        (action.error ? '<span class="action-error">' + h(action.error) + '</span>' : '') +
+                    '</div>' +
+                  '</div>'
+                : '') +
+        '</div>'
     );
 }
 
 
 // ======================================================
-// DISCORD-TEXT: BEFÖRDERUNGEN
+// ANSICHT: DATEN PRÜFEN
 // ======================================================
 
-function buildPromotionText() {
+function renderData() {
 
-    var items =
-        state.result.items.filter(function (item) {
-            return item.promotion && matchesSearch(item);
-        });
-
-
-    function group(status) {
-
-        return items.filter(function (item) {
-            return item.promotion.status === status;
-        }).sort(sortByRankDesc);
-    }
-
-
-    function step(item) {
-        return abbr(item.promotion.fromId) + ' → ' + abbr(item.promotion.toId);
-    }
-
-
-    var lines = [];
-
-    var ready = group('ready');
-    var full = group('full');
-    var waiting = group('waiting').sort(function (a, b) {
-        return a.promotion.earliest.localeCompare(b.promotion.earliest);
+    var items = visibleItems('data').sort(function (a, b) {
+        return getItemPriority(b) - getItemPriority(a);
     });
 
 
-    if (ready.length) {
+    return (
+        viewHead('Daten prüfen', 'Doppelte IDs, fehlende Pflichtfelder und Rang, Spalte oder Position, die nicht zusammenpassen.') +
+        '<section class="panel">' +
+        (items.length
+            ? items.map(function (item) {
 
-        lines.push('**Beförderung möglich (' + ready.length + ')**');
+                var problems = dataProblems(item);
 
-        ready.forEach(function (item) {
-            lines.push('• ' + item.card.name + ' – ' + step(item));
-        });
-    }
+                return (
+                    '<div class="entry clickable" data-card="' + h(item.card.id) + '" role="button" tabindex="0">' +
+                        '<span class="entry-name">' + h(item.card.name) +
+                            (item.ctId ? '<span class="entry-id">' + h(item.ctId) + '</span>' : '') + '</span>' +
+                        '<span class="entry-what">' + h(rankLabel(item.rankId) || 'Rang fehlt') + ', Spalte ' + h(item.list.name.replace(/↓/g, '').trim()) + '</span>' +
+                        '<span class="entry-side">' + problems.map(function (problem) {
+                            return tag(problem.text, problem.severity === 'error' ? 'block' : problem.severity === 'warning' ? 'wait' : '');
+                        }).join('') + '</span>' +
+                    '</div>'
+                );
 
-
-    if (full.length) {
-
-        if (lines.length) lines.push('');
-
-        lines.push('**Bereit, aber Zielrang voll (' + full.length + ')**');
-
-        full.forEach(function (item) {
-
-            var reason = item.promotion.reasons.find(function (r) {
-                return r.type === 'full';
-            });
-
-            lines.push('• ' + item.card.name + ' – ' + step(item) + (reason ? ' (' + reason.text + ')' : ''));
-        });
-    }
-
-
-    if (waiting.length) {
-
-        if (lines.length) lines.push('');
-
-        lines.push('**Demnächst möglich (' + waiting.length + ')**');
-
-        waiting.forEach(function (item) {
-            lines.push('• ' + item.card.name + ' – ' + step(item) + ' (ab ' + shortDate(item.promotion.earliest) + ')');
-        });
-    }
-
-
-    return lines.join('\n') || 'Aktuell ist keine Beförderung möglich.';
+            }).join('')
+            : '<div class="empty">Alle Karten sind vollständig und stimmig.</div>') +
+        '</section>'
+    );
 }
 
 
 // ======================================================
-// RENDER: PERSONALLISTE
+// ANSICHT: PERSONAL
 // ======================================================
 
-function renderRosterFilters() {
-
-    var chips =
-        FILTERS.map(function (filter) {
-
-            return (
-                '<button type="button" class="chip" data-filter="' + filter.id + '"' +
-                ' aria-pressed="' + (state.filter === filter.id && !state.rankFilter ? 'true' : 'false') + '">' +
-                h(filter.label) +
-                '</button>'
-            );
-        });
-
-
-    if (state.rankFilter) {
-
-        var rung =
-            state.ladder.find(function (item) {
-                return item.rankId === state.rankFilter;
-            });
-
-        chips.push(
-            '<button type="button" class="chip" data-clear-rank aria-pressed="true" title="Rangfilter entfernen">' +
-            h(rung ? rung.label : state.rankFilter) + ' ✕</button>'
-        );
-    }
-
-
-    els.rosterFilters.innerHTML =
-        chips.join('');
-}
-
-
-els.rosterFilters.addEventListener('click', function (event) {
-
-    if (event.target.closest('[data-clear-rank]')) {
-
-        state.rankFilter = null;
-
-        render();
-
-        return;
-    }
-
-
-    var chip =
-        event.target.closest('[data-filter]');
-
-    if (chip) {
-
-        state.rankFilter = null;
-
-        setFilter(chip.getAttribute('data-filter'), false);
-    }
-});
+var PEOPLE_FILTERS = [
+    ['all', 'Alle'],
+    ['ready', 'Beförderung möglich'],
+    ['full', 'Rang voll'],
+    ['soon', 'Bald möglich'],
+    ['blocked', 'Blockiert'],
+    ['test', 'Testzeit'],
+    ['data', 'Datenfehler']
+];
 
 
 function promotionCell(item) {
 
-    var promotion =
-        item.promotion;
+    var promotion = item.promotion;
 
     if (!promotion) {
         return '<span class="faint">–</span>';
     }
 
-
     var head = '';
     var sub = '';
-
 
     if (promotion.status === 'ready') {
         head = tag('möglich', 'ready');
     }
 
     if (promotion.status === 'full') {
-
-        var full = promotion.reasons.find(function (r) {
-            return r.type === 'full';
-        });
-
-        head = tag('Rang voll', 'full', full ? full.text : '');
+        var full = promotion.reasons.find(function (r) { return r.type === 'full'; });
+        head = tag('Rang voll', 'full');
         sub = full ? full.text : '';
     }
 
     if (promotion.status === 'waiting') {
-
         head = tag('ab ' + shortDate(promotion.earliest), 'wait');
-
-        sub = promotion.reasons
-            .filter(function (r) { return r.type === 'test' || r.type === 'full'; })
-            .map(function (r) { return r.text; })
-            .join(', ');
+        sub = promotion.reasons.filter(function (r) { return r.type === 'test' || r.type === 'full'; })
+            .map(function (r) { return r.text; }).join(', ');
     }
 
     if (promotion.status === 'blocked') {
-
-        var blocking =
-            promotion.reasons.filter(function (r) {
-                return r.type !== 'wait' && r.type !== 'full';
-            });
-
-        head = blocking.map(function (r) {
-            return tag(r.type === 'strike' ? 'Strike: ' + r.text : r.text, r.type === 'test' ? 'info' : 'block');
-        }).join(' ');
-
+        head = promotion.reasons.filter(function (r) { return r.type !== 'wait' && r.type !== 'full'; })
+            .map(function (r) { return tag(r.type === 'strike' ? 'Strike: ' + r.text : r.text, r.type === 'test' ? 'info' : 'block'); })
+            .join(' ');
         if (promotion.missingTrainings.length) {
             sub = 'Offen: ' + promotion.missingTrainings.join(', ');
         }
     }
-
 
     return (
         '<div class="cell-tags">' + head + '</div>' +
@@ -4007,8 +3765,7 @@ function promotionCell(item) {
 
 function testCell(item) {
 
-    var status =
-        item.testStatus;
+    var status = item.testStatus;
 
     if (!status) {
         return '<span class="faint">–</span>';
@@ -4022,153 +3779,773 @@ function testCell(item) {
 }
 
 
-function renderRoster() {
+function renderPeople() {
 
-    var items =
-        state.result.items.filter(function (item) {
+    var filter = state.peopleFilter || 'all';
 
-            return (
-                matchesSearch(item) &&
-                matchesFilter(item, state.filter) &&
-                (!state.rankFilter || item.list.normalized === rungList(state.rankFilter))
-            );
-        });
+    var chips = PEOPLE_FILTERS.map(function (f) {
+        return (
+            '<button type="button" class="chip" data-people-filter="' + f[0] + '" aria-pressed="' +
+            (filter === f[0] && !state.rankFilter ? 'true' : 'false') + '">' + h(f[1]) + '</button>'
+        );
+    });
 
-
-    if (!items.length) {
-
-        els.roster.innerHTML =
-            '<tr><td colspan="7" class="roster-empty">' +
-            (state.search
-                ? 'Niemand passt zu „' + h(state.search) + '“ und dem gewählten Filter.'
-                : 'Niemand passt zum gewählten Filter.') +
-            ' <button type="button" class="more" data-reset>Filter zurücksetzen</button>' +
-            '</td></tr>';
-
-        return;
+    if (state.rankFilter) {
+        var rung = rungFor(state.rankFilter);
+        chips.push('<button type="button" class="chip" data-clear-rank aria-pressed="true" title="Rangfilter entfernen">' + h(rung ? rung.label : '') + ' ✕</button>');
     }
+
+
+    var items = state.result.items.filter(function (item) {
+        return (
+            matchesSearch(item) &&
+            matchesFilter(item, filter) &&
+            (!state.rankFilter || item.list.normalized === (rungFor(state.rankFilter) || {}).listNormalized)
+        );
+    });
 
 
     var rows = [];
 
-
     state.ladder.forEach(function (rung) {
 
-        var members =
-            items.filter(function (item) {
-                return item.list.normalized === rung.listNormalized;
-            }).sort(function (a, b) {
-                return String(a.card.name).localeCompare(String(b.card.name), 'de');
-            });
+        var members = items.filter(function (item) {
+            return item.list.normalized === rung.listNormalized;
+        }).sort(function (a, b) {
+            return String(a.card.name).localeCompare(String(b.card.name), 'de');
+        });
 
         if (!members.length) {
             return;
         }
 
-
         rows.push(
-            '<tr class="rank-row"><td colspan="7">' +
-                '<h3 style="--rank-color:' + h(rung.color) + '"><span class="swatch"></span>' + h(rung.label) +
-                ' <span class="count">' + (rung.limit != null ? rung.count + '/' + rung.limit : rung.count) + '</span></h3>' +
-            '</td></tr>'
+            '<tr class="rank-row"><td colspan="7"><h3 style="--rank-color:' + h(rung.color) + '"><span class="swatch"></span>' + h(rung.label) +
+            ' <span class="count">' + (rung.limit != null ? rung.count + '/' + rung.limit : rung.count) + '</span></h3></td></tr>'
         );
-
 
         members.forEach(function (item) {
 
-            var since =
-                daysSince(item.values.promotion);
-
-            var unit =
-                optionLabel('unit', item.values.unit);
-
-            var problems =
-                dataProblems(item);
-
+            var since = daysSince(item.values.promotion);
+            var unit = optionLabel('unit', item.values.unit);
+            var problems = dataProblems(item);
 
             rows.push(
                 '<tr class="person" tabindex="0" data-card="' + h(item.card.id) + '">' +
-                    '<td><span class="cell-name">' + h(item.card.name) + '</span>' +
-                        (item.ctId ? '<span class="cell-sub">' + h(item.ctId) + '</span>' : '') + '</td>' +
-                    '<td><span class="swatch" style="--rank-color:' + h(rankColor(item.rankId)) + '"></span> ' +
-                        (h(rankLabel(item.rankId)) || '<span class="faint">fehlt</span>') + '</td>' +
+                    '<td><span class="cell-name">' + h(item.card.name) + '</span>' + (item.ctId ? '<span class="cell-sub">' + h(item.ctId) + '</span>' : '') + '</td>' +
+                    '<td><span class="swatch" style="--rank-color:' + h(rankColor(item.rankId)) + '"></span> ' + (h(rankLabel(item.rankId)) || '<span class="faint">fehlt</span>') + '</td>' +
                     '<td class="col-optional">' + (h(unit) || '<span class="faint">–</span>') + '</td>' +
-                    '<td class="col-optional">' +
-                        (item.values.promotion
-                            ? h(formatDate(item.values.promotion)) +
-                                (since != null ? '<span class="cell-sub">' + (since === 0 ? 'heute' : 'vor ' + plural(since, 'Tag', 'Tagen')) + '</span>' : '')
-                            : '<span class="faint">–</span>') +
-                    '</td>' +
+                    '<td class="col-optional">' + (item.values.promotion
+                        ? h(formatDate(item.values.promotion)) + (since != null ? '<span class="cell-sub">' + (since === 0 ? 'heute' : 'vor ' + plural(since, 'Tag', 'Tagen')) + '</span>' : '')
+                        : '<span class="faint">–</span>') + '</td>' +
                     '<td>' + testCell(item) + '</td>' +
                     '<td>' + promotionCell(item) + '</td>' +
-                    '<td><div class="cell-tags">' +
-                        (problems.length
-                            ? problems.map(function (problem) {
-                                return tag(problem.text, problem.severity === 'error' ? 'block' : problem.severity === 'warning' ? 'wait' : '');
-                            }).join('')
-                            : '<span class="faint">–</span>') +
-                    '</div></td>' +
+                    '<td><div class="cell-tags">' + (problems.length
+                        ? problems.map(function (p) { return tag(p.text, p.severity === 'error' ? 'block' : p.severity === 'warning' ? 'wait' : ''); }).join('')
+                        : '<span class="faint">–</span>') + '</div></td>' +
                 '</tr>'
             );
         });
     });
 
 
-    els.roster.innerHTML =
-        rows.join('');
+    return (
+        viewHead('Personal', plural(items.length, 'Karte', 'Karten') + ', nach Rang gruppiert. Klick öffnet die Karte.') +
+        '<div class="chips" style="margin-bottom:14px" role="group" aria-label="Filter">' + chips.join('') + '</div>' +
+        '<section class="panel"><div class="table-wrap"><table>' +
+            '<thead><tr><th>Name</th><th>Rang</th><th class="col-optional">Einheit</th><th class="col-optional">Letzte Beförderung</th><th>Testzeit</th><th>Beförderung</th><th>Hinweise</th></tr></thead>' +
+            '<tbody>' + (rows.length
+                ? rows.join('')
+                : '<tr><td colspan="7" class="roster-empty">Niemand passt zum Filter. <button type="button" class="link" data-reset>Filter zurücksetzen</button></td></tr>') +
+            '</tbody>' +
+        '</table></div></section>'
+    );
 }
 
 
-function rungList(rankId) {
+// ======================================================
+// FORUMSTEXT: PROTOKOLL + VORLAGE
+// ======================================================
 
-    var rung =
-        state.ladder.find(function (item) {
-            return item.rankId === rankId;
+/*
+ * Protokoll (board / private, nur für dich, pro Board):
+ *   [{ k: 'p' | 'tb' | 'tv',     Beförderung / Testzeit bestanden / verlängert
+ *      c: cardId, n: Name,
+ *      f: Rang vorher, r: Rang nachher (bzw. aktueller Rang),
+ *      tu: Testzeit bis, d: Datum,
+ *      pv: { l: Spalte vorher, v: { rank, promotion, position, testUntil } } }]
+ *
+ * Vorlage (board / shared, für alle gleich): siehe DEFAULT_TEMPLATE.
+ */
+
+var LOG_LIMIT = 3900;
+
+
+function loadForum() {
+
+    return Promise.all([
+        t.get('board', 'private', 'ctForumLog', []),
+        t.get('board', 'shared', 'ctForum', null)
+    ]).then(function (values) {
+
+        state.forumLog = Array.isArray(values[0]) ? values[0] : [];
+        state.template = Object.assign({}, DEFAULT_TEMPLATE, values[1] || {});
+
+    }).catch(function () {
+
+        state.forumLog = state.forumLog || [];
+        state.template = state.template || Object.assign({}, DEFAULT_TEMPLATE);
+    });
+}
+
+
+function saveLog(log) {
+
+    if (JSON.stringify(log).length > LOG_LIMIT) {
+
+        return Promise.reject(new Error(
+            'Das Protokoll ist voll. Kopiere den Forumstext und leere das Protokoll, dann geht es weiter.'
+        ));
+    }
+
+    return t.set('board', 'private', 'ctForumLog', log).then(function () {
+        state.forumLog = log;
+    });
+}
+
+
+function forumRank(rankId) {
+    return rankLabel(rankId) || rankId || '';
+}
+
+
+function fillTemplate(text, entry) {
+
+    var vars = {
+        name: entry.n,
+        rangAlt: forumRank(entry.f),
+        rangNeu: forumRank(entry.r),
+        rang: forumRank(entry.r),
+        rangAltKurz: abbr(entry.f),
+        rangNeuKurz: abbr(entry.r),
+        rangKurz: abbr(entry.r),
+        testzeit: entry.tu ? formatDate(entry.tu) : '',
+        datum: entry.d ? formatDate(entry.d) : ''
+    };
+
+    return String(text || '').replace(/\{(\w+)\}/g, function (match, key) {
+        return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match;
+    });
+}
+
+
+function forumLine(entry) {
+
+    var tpl = state.template;
+
+    if (entry.k === 'p') {
+        return fillTemplate(entry.tu ? tpl.pt : tpl.p, entry);
+    }
+
+    return fillTemplate(tpl[entry.k], entry);
+}
+
+
+function forumText() {
+
+    if (!state.forumLog.length) {
+        return '';
+    }
+
+    return [state.template.h]
+        .concat(state.forumLog.map(forumLine))
+        .concat([state.template.f])
+        .filter(function (line) { return String(line || '').trim() !== ''; })
+        .join('\n');
+}
+
+
+function renderForum() {
+
+    var log = state.forumLog;
+    var tpl = state.template;
+
+    var kindLabel = { p: 'Beförderung', tb: 'Testzeit bestanden', tv: 'Testzeit verlängert' };
+
+
+    var textPanel =
+        '<section class="panel"><div class="panel-head"><div><h3>Text fürs Forum</h3>' +
+        '<p>Entsteht aus dem Protokoll unten. Nach dem Posten das Protokoll leeren.</p></div></div>' +
+        '<div class="forum-body">' +
+        (log.length
+            ? '<textarea class="forum-text" readonly aria-label="Forumstext">' + h(forumText()) + '</textarea>' +
+              '<div class="forum-actions">' +
+                  '<button type="button" class="btn primary" data-copy-forum>Text kopieren</button>' +
+                  '<button type="button" class="btn" data-clear-log>Protokoll leeren</button>' +
+              '</div>'
+            : '<p class="quiet" style="margin:0 0 4px">Noch nichts protokolliert. Beförderungen und Testzeit-Entscheidungen landen hier automatisch.</p>') +
+        '</div></section>';
+
+
+    var logPanel =
+        '<section class="panel"><div class="panel-head"><div><h3>Protokoll</h3>' +
+        '<p>Nur für dich sichtbar. „Rückgängig“ stellt Karte und Werte wieder her.</p></div></div>' +
+        (log.length
+            ? log.map(function (entry, index) {
+                return (
+                    '<div class="entry" style="grid-template-columns:150px minmax(0,1fr) auto">' +
+                        '<span class="entry-name">' + h(entry.n) + '</span>' +
+                        '<span class="entry-what">' + h(forumLine(entry)) + '<span class="entry-detail quiet">' + h(kindLabel[entry.k]) + ' am ' + h(formatDate(entry.d)) + '</span></span>' +
+                        '<span class="entry-side">' +
+                            '<button type="button" class="btn btn-small" data-undo="' + index + '">Rückgängig</button>' +
+                            '<button type="button" class="btn btn-small" data-drop="' + index + '" title="Nur aus dem Protokoll entfernen, an der Karte ändert sich nichts">Entfernen</button>' +
+                        '</span>' +
+                    '</div>'
+                );
+            }).join('')
+            : '<div class="empty">Leer.</div>') +
+        (state.forumError ? '<p class="action-error" style="padding:0 16px 14px;margin:0">' + h(state.forumError) + '</p>' : '') +
+        '</section>';
+
+
+    function field(key, label) {
+        return '<label>' + h(label) + '<input type="text" data-tpl="' + key + '" value="' + h(tpl[key]) + '"></label>';
+    }
+
+
+    var tplPanel =
+        '<section class="panel"><div class="panel-head"><div><h3>Vorlage</h3>' +
+        '<p>Gilt für alle auf diesem Board.</p></div></div>' +
+        '<div class="tpl">' +
+            field('h', 'Erste Zeile') +
+            field('p', 'Beförderung') +
+            field('pt', 'Beförderung mit Testzeit') +
+            field('tb', 'Testzeit bestanden') +
+            field('tv', 'Testzeit verlängert') +
+            field('f', 'Letzte Zeile') +
+            '<p class="tpl-help">Platzhalter: <code>{name}</code> <code>{rangAlt}</code> <code>{rangNeu}</code> <code>{rang}</code> ' +
+            '<code>{rangAltKurz}</code> <code>{rangNeuKurz}</code> <code>{testzeit}</code> <code>{datum}</code>. ' +
+            'Kurzformen nutzen die Kürzel aus den Beförderungskriterien, z. B. SGT.</p>' +
+            '<div class="action-buttons">' +
+                '<button type="button" class="btn" data-save-tpl>Vorlage speichern</button>' +
+                '<button type="button" class="link" data-reset-tpl>Standard wiederherstellen</button>' +
+                (state.tplMessage ? '<span class="quiet" style="font-size:13px">' + h(state.tplMessage) + '</span>' : '') +
+            '</div>' +
+        '</div></section>';
+
+
+    return viewHead('Forumstext', 'Für den Beitrag nach der Besprechung.') + textPanel + logPanel + tplPanel;
+}
+
+
+// ======================================================
+// KARTENDATEN LESEN / SCHREIBEN
+// ======================================================
+
+function readCardValues(cardId) {
+
+    return t.get(cardId, 'shared', 'characterData', null).then(function (data) {
+        return Object.assign({}, (data && data.values) || {});
+    });
+}
+
+
+function writeCardValues(cardId, values) {
+
+    return t.set(cardId, 'shared', 'characterData', {
+        v: 2,
+        values: values
+    });
+}
+
+
+function pickChanged(values) {
+
+    var picked = {};
+
+    CHANGED_KEYS.forEach(function (key) {
+        picked[key] = values[key] || '';
+    });
+
+    return picked;
+}
+
+
+function friendlyError(error) {
+
+    if (error && (error.status === 401 || error.status === 403)) {
+        return 'Trello hat das Verschieben abgelehnt. Erlaube den Schreibzugriff erneut und versuche es noch einmal.';
+    }
+
+    return (error && error.message) || 'Unbekannter Fehler';
+}
+
+
+// ======================================================
+// AKTION: BEFÖRDERN
+// ======================================================
+
+function promote(item) {
+
+    var promotion = item.promotion;
+    var target = rungFor(promotion.toId);
+    var action = state.action;
+
+    if (!target || !target.listId) {
+        return Promise.reject(new Error('Für ' + rankLabel(promotion.toId) + ' gibt es keine passende Spalte auf dem Board.'));
+    }
+
+    if (!state.canWrite || !state.token) {
+        return Promise.reject(new Error('Zum Verschieben der Karte fehlt der Schreibzugriff. Erlaube ihn oben und versuche es erneut.'));
+    }
+
+    if (action.test && !parseDate(action.testUntil)) {
+        return Promise.reject(new Error('Bitte ein Datum für die Testzeit wählen.'));
+    }
+
+
+    var cardId = item.card.id;
+    var oldListId = item.card.idList;
+    var testUntil = action.test ? action.testUntil : '';
+    var before;
+
+
+    return readCardValues(cardId)
+
+    .then(function (values) {
+
+        before = values;
+
+        // 1. Karte verschieben (scheitert das, bleibt alles unverändert)
+        return ctRestMoveCard(t, state.token, cardId, target.listId);
+    })
+
+    .then(function () {
+
+        var next = Object.assign({}, before, {
+            rank: promotion.toId,
+            promotion: isoToday(),
+            testUntil: testUntil
         });
 
-    return rung
-        ? rung.listNormalized
-        : null;
+        var position = POSITION_BY_RANK[promotion.toId];
+        var positionField = getField(state.schema, 'position');
+
+        if (positionField && position && (positionField.options || []).some(function (o) { return o.id === position; })) {
+            next.position = position;
+        }
+
+        // 2. Felder setzen – scheitert das, Karte zurückschieben
+        return writeCardValues(cardId, next).catch(function (error) {
+
+            return ctRestMoveCard(t, state.token, cardId, oldListId).then(function () {
+                throw error;
+            });
+        });
+    })
+
+    .then(function () {
+
+        // 3. Protokoll für den Forumstext
+        return saveLog(state.forumLog.concat([{
+            k: 'p',
+            c: cardId,
+            n: item.card.name,
+            f: promotion.fromId,
+            r: promotion.toId,
+            tu: testUntil,
+            d: isoToday(),
+            pv: { l: oldListId, v: pickChanged(before) }
+        }])).catch(function (error) {
+
+            // Beförderung ist durch – nur das Protokoll ging nicht
+            state.forumError = error.message;
+        });
+    });
 }
 
 
-els.roster.addEventListener('click', function (event) {
+// ======================================================
+// AKTION: TESTZEIT BESTANDEN / VERLÄNGERN
+// ======================================================
 
-    if (event.target.closest('[data-reset]')) {
+function changeTest(item, kind, newDate) {
 
-        state.filter = 'all';
-        state.rankFilter = null;
-        state.search = '';
-        els.search.value = '';
+    var cardId = item.card.id;
+    var before;
+
+    return readCardValues(cardId)
+
+    .then(function (values) {
+
+        before = values;
+
+        return writeCardValues(cardId, Object.assign({}, values, { testUntil: newDate || '' }));
+    })
+
+    .then(function () {
+
+        return saveLog(state.forumLog.concat([{
+            k: kind,
+            c: cardId,
+            n: item.card.name,
+            f: item.rankId,
+            r: item.rankId,
+            tu: kind === 'tv' ? newDate : (before.testUntil || ''),
+            d: isoToday(),
+            pv: { l: null, v: pickChanged(before) }
+        }])).catch(function (error) {
+            state.forumError = error.message;
+        });
+    });
+}
+
+
+// ======================================================
+// AKTION: RÜCKGÄNGIG
+// ======================================================
+
+function undo(index) {
+
+    var entry = state.forumLog[index];
+
+    if (!entry) {
+        return Promise.resolve();
+    }
+
+
+    var move = Promise.resolve();
+
+    if (entry.pv && entry.pv.l) {
+
+        if (!state.canWrite || !state.token) {
+            return Promise.reject(new Error('Zum Zurückschieben der Karte fehlt der Schreibzugriff.'));
+        }
+
+        move = ctRestMoveCard(t, state.token, entry.c, entry.pv.l);
+    }
+
+
+    return move
+
+    .then(function () {
+        return readCardValues(entry.c);
+    })
+
+    .then(function (values) {
+
+        var restored = Object.assign({}, values);
+
+        CHANGED_KEYS.forEach(function (key) {
+            restored[key] = (entry.pv && entry.pv.v && entry.pv.v[key]) || '';
+        });
+
+        return writeCardValues(entry.c, restored);
+    })
+
+    .then(function () {
+
+        var log = state.forumLog.slice();
+
+        log.splice(index, 1);
+
+        return saveLog(log);
+    });
+}
+
+
+// ======================================================
+// KLICKS IM INHALT
+// ======================================================
+
+function runAction(promise) {
+
+    if (state.action) {
+        state.action.busy = true;
+        state.action.error = '';
+    }
+
+    render();
+
+    return promise
+
+    .then(function () {
+
+        state.action = null;
+
+        return load();
+    })
+
+    .catch(function (error) {
+
+        console.error('CT Dashboard Action Error:', error);
+
+        if (state.action) {
+            state.action.busy = false;
+            state.action.error = friendlyError(error);
+        } else {
+            state.forumError = friendlyError(error);
+        }
 
         render();
+    });
+}
 
+
+els.content.addEventListener('click', function (event) {
+
+    var el;
+
+
+    if ((el = event.target.closest('[data-go]'))) {
+        var target = el.getAttribute('data-go');
+        go(target, target === 'people' ? { rank: null, filter: 'all' } : {});
+        return;
+    }
+
+    if ((el = event.target.closest('[data-rank]'))) {
+        go('people', { rank: el.getAttribute('data-rank'), filter: 'all' });
+        return;
+    }
+
+    if ((el = event.target.closest('[data-people-filter]'))) {
+        state.rankFilter = null;
+        state.peopleFilter = el.getAttribute('data-people-filter');
+        render();
+        return;
+    }
+
+    if (event.target.closest('[data-clear-rank]')) {
+        state.rankFilter = null;
+        render();
+        return;
+    }
+
+    if (event.target.closest('[data-reset]')) {
+        state.rankFilter = null;
+        state.peopleFilter = 'all';
+        state.search = '';
+        els.search.value = '';
+        render();
         return;
     }
 
 
-    var row =
-        event.target.closest('[data-card]');
+    // ---------- Befördern ----------
 
-    if (row) {
-        openCardById(row.getAttribute('data-card'));
+    if ((el = event.target.closest('[data-promote]'))) {
+        state.action = { type: 'promote', cardId: el.getAttribute('data-promote'), test: false, testUntil: isoInDays(14) };
+        render();
+        return;
+    }
+
+    if (event.target.closest('[data-test-toggle]')) {
+        state.action.test = event.target.checked;
+        render();
+        return;
+    }
+
+    if ((el = event.target.closest('[data-test-days]'))) {
+        var days = Number(el.getAttribute('data-test-days'));
+        var base = state.action.type === 'extend' ? (parseDate(state.action.base) || getToday()) : getToday();
+        var date = new Date(base.getTime());
+        date.setDate(date.getDate() + days);
+        state.action.testUntil = isoDate(date);
+        render();
+        return;
+    }
+
+    if (event.target.closest('[data-cancel]')) {
+        state.action = null;
+        render();
+        return;
+    }
+
+    if (event.target.closest('[data-confirm-promote]')) {
+        var item = findItem(state.action.cardId);
+        if (item) runAction(promote(item));
+        return;
+    }
+
+
+    // ---------- Testzeit ----------
+
+    if ((el = event.target.closest('[data-test-pass]'))) {
+        var passed = findItem(el.getAttribute('data-test-pass'));
+        state.action = null;
+        if (passed) runAction(changeTest(passed, 'tb', ''));
+        return;
+    }
+
+    if ((el = event.target.closest('[data-test-extend]'))) {
+        var extendItem = findItem(el.getAttribute('data-test-extend'));
+        var current = extendItem && extendItem.values.testUntil;
+        var start = parseDate(current) && parseDate(current) > getToday() ? current : isoToday();
+        var proposal = new Date(parseDate(start).getTime());
+        proposal.setDate(proposal.getDate() + 7);
+        state.action = { type: 'extend', cardId: el.getAttribute('data-test-extend'), base: start, testUntil: isoDate(proposal) };
+        render();
+        return;
+    }
+
+    if (event.target.closest('[data-confirm-extend]')) {
+        var toExtend = findItem(state.action.cardId);
+        if (!parseDate(state.action.testUntil)) {
+            state.action.error = 'Bitte ein Datum wählen.';
+            render();
+            return;
+        }
+        if (toExtend) runAction(changeTest(toExtend, 'tv', state.action.testUntil));
+        return;
+    }
+
+
+    // ---------- Forumstext ----------
+
+    if ((el = event.target.closest('[data-copy-forum]'))) {
+        var button = el;
+        copyText(forumText())
+            .then(function () { flash(button, 'Kopiert'); })
+            .catch(function () { flash(button, 'Kopieren fehlgeschlagen'); });
+        return;
+    }
+
+    if (event.target.closest('[data-clear-log]')) {
+        state.forumError = '';
+        saveLog([]).then(render).catch(function (error) { state.forumError = error.message; render(); });
+        return;
+    }
+
+    if ((el = event.target.closest('[data-undo]'))) {
+        state.forumError = '';
+        state.action = null;
+        runAction(undo(Number(el.getAttribute('data-undo'))));
+        return;
+    }
+
+    if ((el = event.target.closest('[data-drop]'))) {
+        var log = state.forumLog.slice();
+        log.splice(Number(el.getAttribute('data-drop')), 1);
+        state.forumError = '';
+        saveLog(log).then(render).catch(function (error) { state.forumError = error.message; render(); });
+        return;
+    }
+
+    if (event.target.closest('[data-save-tpl]')) {
+        saveTemplate(readTemplateInputs());
+        return;
+    }
+
+    if (event.target.closest('[data-reset-tpl]')) {
+        saveTemplate(Object.assign({}, DEFAULT_TEMPLATE));
+        return;
+    }
+
+
+    // ---------- Karte öffnen ----------
+
+    if ((el = event.target.closest('[data-card]'))) {
+        event.preventDefault();
+        var cardItem = findItem(el.getAttribute('data-card'));
+        if (cardItem) openCard(cardItem.card);
     }
 });
 
 
-els.roster.addEventListener('keydown', function (event) {
+els.content.addEventListener('change', function (event) {
+
+    if (event.target.matches('[data-test-date]') && state.action) {
+        state.action.testUntil = event.target.value;
+        render();
+    }
+});
+
+
+els.content.addEventListener('keydown', function (event) {
 
     if (event.key !== 'Enter') {
         return;
     }
 
-    var row =
-        event.target.closest('[data-card]');
+    var row = event.target.closest('[role="button"], tr.person');
 
     if (row) {
-        openCardById(row.getAttribute('data-card'));
+        event.preventDefault();
+        row.click();
     }
 });
+
+
+function readTemplateInputs() {
+
+    var tpl = Object.assign({}, state.template);
+
+    els.content.querySelectorAll('[data-tpl]').forEach(function (input) {
+        tpl[input.getAttribute('data-tpl')] = input.value;
+    });
+
+    return tpl;
+}
+
+
+function saveTemplate(tpl) {
+
+    // Board-Daten teilen sich 4096 Zeichen mit Schema und Kriterien
+    t.get('board', 'shared').then(function (shared) {
+
+        var projected = Object.assign({}, shared || {}, { ctForum: tpl });
+
+        if (JSON.stringify(projected).length > 4096) {
+            throw new Error('Die Vorlage ist zu lang für den Speicher des Boards. Bitte kürzen.');
+        }
+
+        return t.set('board', 'shared', 'ctForum', tpl);
+
+    }).then(function () {
+
+        state.template = tpl;
+        state.tplMessage = 'Gespeichert';
+        render();
+
+        setTimeout(function () {
+            state.tplMessage = '';
+            if (state.view === 'forum') render();
+        }, 2000);
+
+    }).catch(function (error) {
+
+        state.tplMessage = error.message || 'Speichern fehlgeschlagen';
+        render();
+    });
+}
+
+
+function flash(button, text) {
+
+    var original = button.textContent;
+
+    button.textContent = text;
+
+    setTimeout(function () {
+        button.textContent = original;
+    }, 1600);
+}
+
+
+function afterRender() {
+
+    // Fokus in ein geöffnetes Aktionsfeld setzen
+    var panel = els.content.querySelector('[data-action-panel]');
+
+    if (panel && !panel.contains(document.activeElement)) {
+
+        var focus = panel.querySelector('[data-confirm-promote], [data-confirm-extend]');
+
+        if (focus && !state.action.busy) {
+            panel.scrollIntoView({ block: 'nearest' });
+        }
+    }
+}
 
 
 // ======================================================
@@ -4195,23 +4572,16 @@ els.search.addEventListener('input', function () {
 // LADEN
 // ======================================================
 
-function load(options) {
-
-    options = options || {};
-
+function load() {
 
     if (state.loading) {
         return Promise.resolve();
     }
 
-
     state.loading = true;
-
     els.refresh.disabled = true;
 
-
     if (!state.result) {
-
         els.loading.hidden = false;
         els.content.hidden = true;
     }
@@ -4233,29 +4603,22 @@ function load(options) {
 
         t.board('labels').catch(function () {
             return { labels: [] };
-        })
+        }),
+
+        loadForum()
 
     ])
 
     .then(function (values) {
 
-        state.schema =
-            ctDecodeSchema(values[0]);
+        state.schema = ctDecodeSchema(values[0]);
 
-        state.promo =
-            ctDecodePromo(
-                values[3],
-                state.schema,
-                (values[4] && values[4].labels) || []
-            );
+        state.promo = ctDecodePromo(values[3], state.schema, (values[4] && values[4].labels) || []);
 
-        state.abbrIndex =
-            ctBuildAbbrIndex(state.promo);
-
+        state.abbrIndex = ctBuildAbbrIndex(state.promo);
 
         cards = values[1] || [];
         lists = values[2] || [];
-
 
         return loadRestData(cards).then(function () {
             return analyze(state.schema, cards, lists);
@@ -4264,41 +4627,27 @@ function load(options) {
 
     .then(function (result) {
 
-        state.ladder =
-            buildLadder(result, cards, lists);
-
-        state.result =
-            result;
-
-        state.lastUpdated =
-            new Date();
-
+        state.ladder = buildLadder(result, cards, lists);
+        state.result = result;
+        state.lastUpdated = new Date();
 
         els.error.hidden = true;
         els.loading.hidden = true;
         els.content.hidden = false;
 
-        els.updated.textContent =
-            'Stand ' + formatTime(state.lastUpdated);
-
+        els.updated.textContent = 'Stand ' + formatTime(state.lastUpdated);
 
         render();
     })
 
     .catch(function (error) {
 
-        console.error(
-            'CT Dashboard Error:',
-            error
-        );
+        console.error('CT Dashboard Error:', error);
 
         els.loading.hidden = true;
-
         els.error.hidden = false;
-
         els.error.textContent =
-            'Das CT Overview konnte nicht geladen werden: ' +
-            (error.message || 'unbekannter Fehler') +
+            'Das CT Overview konnte nicht geladen werden: ' + (error.message || 'unbekannter Fehler') +
             '. Mit „Aktualisieren“ erneut versuchen.';
 
         if (state.result) {
@@ -4309,25 +4658,32 @@ function load(options) {
     .then(function () {
 
         state.loading = false;
-
         els.refresh.disabled = false;
     });
 }
 
 
 els.refresh.addEventListener('click', function () {
-    load({ silent: true });
+    load();
 });
 
 
-// Automatisch aktualisieren, solange das Fenster sichtbar ist
+// Automatisch aktualisieren – aber nicht, während eine Aktion offen
+// ist oder die Vorlage bearbeitet wird
 setInterval(function () {
 
-    if (!document.hidden) {
-        load({ silent: true });
+    var editing =
+        state.action ||
+        (document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-tpl], textarea'));
+
+    if (!document.hidden && !editing) {
+        load();
     }
 
 }, AUTO_REFRESH_MS);
 
+
+state.view = VIEW_TITLES[storageGet('ctView')] ? storageGet('ctView') : 'start';
+state.promoOpen = PROMO_VIEWS.indexOf(state.view) !== -1;
 
 load();
