@@ -1263,12 +1263,13 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
                 data = data || {};
 
-                if (data.ctRestTokenRW) {
-                    return { token: data.ctRestTokenRW, write: true };
-                }
+                var stored = data.ctRestTokenRW || data.ctRestToken;
 
-                if (data.ctRestToken) {
-                    return { token: data.ctRestToken, write: false };
+                if (stored) {
+
+                    return ctRestTokenCanWrite(stored).then(function (canWrite) {
+                        return { token: stored, write: canWrite };
+                    });
                 }
 
                 if (!window.CT_TRELLO_APP_KEY) {
@@ -1326,11 +1327,28 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
     window.ctRestAuthorize = function (t) {
 
-        return t.getRestApi()
+        var api = t.getRestApi();
 
-            .authorize({
-                scope: 'read,write',
-                expiration: 'never'
+        /*
+         * Alten Token zuerst verwerfen: Sonst gibt die Trello-Bibliothek
+         * einfach den gespeicherten (evtl. nur lesenden) Token zurück,
+         * ohne bei Trello einen neuen mit Schreibrecht anzufordern.
+         */
+
+        return Promise.resolve()
+
+            .then(function () {
+                return api.clearToken();
+            })
+
+            .catch(function () {})
+
+            .then(function () {
+
+                return api.authorize({
+                    scope: 'read,write',
+                    expiration: 'never'
+                });
             })
 
             .then(function (token) {
@@ -1339,10 +1357,70 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
                     throw new Error('Kein Token erhalten');
                 }
 
-                return t.set('member', 'private', 'ctRestTokenRW', token)
-                    .then(function () {
-                        return token;
-                    });
+                return ctRestTokenCanWrite(token).then(function (canWrite) {
+
+                    if (!canWrite) {
+                        throw new Error(
+                            'Trello hat nur Lesezugriff erteilt. Entferne CT Fields unter Trello → Einstellungen → Anwendungen und erlaube den Zugriff erneut.'
+                        );
+                    }
+
+                    return Promise.all([
+                        t.set('member', 'private', 'ctRestTokenRW', token),
+                        t.remove('member', 'private', 'ctRestToken').catch(function () {})
+                    ]);
+                })
+
+                .then(function () {
+                    return token;
+                });
+            });
+    };
+
+
+    /*
+     * Fragt bei Trello nach, ob der Token Boards beschreiben darf.
+     * Ergebnis pro Token zwischengespeichert.
+     */
+
+    var writeCache = {};
+
+    window.ctRestTokenCanWrite = function (token) {
+
+        if (!token) {
+            return Promise.resolve(false);
+        }
+
+        if (writeCache.hasOwnProperty(token)) {
+            return Promise.resolve(writeCache[token]);
+        }
+
+        var url =
+            'https://api.trello.com/1/tokens/' +
+            encodeURIComponent(token) +
+            '?fields=permissions' +
+            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
+            '&token=' + encodeURIComponent(token);
+
+        return fetch(url)
+
+            .then(function (response) {
+                return response.ok ? response.json() : { permissions: [] };
+            })
+
+            .then(function (data) {
+
+                var canWrite = (data.permissions || []).some(function (permission) {
+                    return permission.modelType === 'Board' && permission.write === true;
+                });
+
+                writeCache[token] = canWrite;
+
+                return canWrite;
+            })
+
+            .catch(function () {
+                return false;
             });
     };
 

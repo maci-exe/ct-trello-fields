@@ -117,6 +117,8 @@ var state = {
 
     forumError: '',
 
+    authError: '',
+
     tplMessage: ''
 };
 
@@ -3095,6 +3097,16 @@ function renderNotices() {
     }
 
 
+    if (state.authError) {
+
+        notices.push({
+            kind: 'error',
+            text: '<strong>Zugriff nicht erteilt:</strong> ' + h(state.authError),
+            action: 'Erneut versuchen'
+        });
+    }
+
+
     if (state.promo && state.promo.isDefault) {
 
         notices.push({
@@ -3166,6 +3178,8 @@ function authorize(button) {
     button.textContent = 'Warte auf Trello…';
 
     // Muss direkt aus dem Klick kommen, sonst blockiert der Browser das Popup
+    state.authError = '';
+
     ctRestAuthorize(t)
 
     .then(function () {
@@ -3176,8 +3190,9 @@ function authorize(button) {
 
         console.error('CT Dashboard Authorize Error:', error);
 
-        button.disabled = false;
-        button.textContent = original === 'Warte auf Trello…' ? 'Erneut versuchen' : original;
+        state.authError = error.message || 'Die Erlaubnis wurde nicht erteilt.';
+
+        render();
     });
 }
 
