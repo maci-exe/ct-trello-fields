@@ -463,6 +463,14 @@ tr.rank-row td {
 
 .btn.primary:hover { filter: brightness(1.08); background: var(--ready); }
 
+.btn.danger {
+    border-color: var(--block);
+    background: var(--block);
+    color: var(--surface);
+}
+
+.btn.danger:hover { filter: brightness(1.08); background: var(--block); }
+
 .btn-small { height: 28px; padding: 0 10px; font-size: 12px; }
 
 .link {
@@ -724,6 +732,33 @@ tr.rank-row td {
 }
 
 .action.test { border-left-color: var(--info); }
+.action.down { border-left-color: var(--block); }
+
+.action-hint { margin: 0 0 10px; font-size: 13px; color: var(--wait); }
+
+.test-pick select {
+    height: 30px;
+    margin: 0;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+}
+
+.row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.row-actions .btn[aria-pressed="true"] { border-color: var(--info); color: var(--info); }
+
+tr.action-row td { padding: 0 12px 12px; background: none; }
+tr.action-row .action { margin-top: 0; }
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
 
 .action h3 { margin-bottom: 8px; font-size: 15px; }
 

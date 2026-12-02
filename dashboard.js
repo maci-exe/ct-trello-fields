@@ -2339,7 +2339,17 @@ var DEFAULT_TEMPLATE = {
     pt: '[*] {rangAlt} {name} wurde zum {rangNeu} befördert und erhält eine Testzeit bis zum {testzeit}',
     tb: '[*] {rang} {name} hat die Testzeit bestanden',
     tv: '[*] {rang} {name} erhält eine Verlängerung der Testzeit bis zum {testzeit}',
+    tn: '[*] {rangAlt} {name} hat die Testzeit nicht bestanden und wurde zum {rangNeu} degradiert',
+    d: '[*] {rangAlt} {name} wurde zum {rangNeu} degradiert',
     f: '[/list]'
+};
+
+
+// Rang ändern: Befördern / Degradieren aus Personal, Testzeit nicht bestanden
+var RANK_MODES = {
+    up:   { title: ' befördern', button: 'Befördern', busy: 'Wird befördert…', kind: 'p' },
+    down: { title: ' degradieren', button: 'Degradieren', busy: 'Wird degradiert…', kind: 'd' },
+    fail: { title: ': Testzeit nicht bestanden', button: 'Degradieren', busy: 'Wird degradiert…', kind: 'tn' }
 };
 
 
@@ -2540,6 +2550,37 @@ function sortByRankDesc(a, b) {
         rankIndexOf(b.rankId) - rankIndexOf(a.rankId) ||
         String(a.card.name).localeCompare(String(b.card.name), 'de')
     );
+}
+
+
+// Position, die zum Rang passt – '' wenn es keine passende Option gibt
+function positionFor(rankId) {
+
+    var position = POSITION_BY_RANK[rankId];
+    var field = state.schema ? getField(state.schema, 'position') : null;
+
+    return field && position && (field.options || []).some(function (option) { return option.id === position; })
+        ? position
+        : '';
+}
+
+
+// Mögliche Zielränge nach oben bzw. unten, nächster Rang zuerst (ohne High General)
+function rankChoices(item, dir) {
+
+    var ids = (state.ladder || []).slice().reverse().map(function (rung) {
+        return rung.rankId;
+    });
+
+    var index = ids.indexOf(item.rankId);
+
+    if (index === -1) {
+        return [];
+    }
+
+    return dir === 'up'
+        ? ids.slice(index + 1)
+        : ids.slice(0, index).reverse();
 }
 
 
@@ -3598,6 +3639,119 @@ function promoteForm(item) {
 
 
 // ======================================================
+// AKTIONSFELD: RANG ÄNDERN (Personal + Testzeit)
+// ======================================================
+
+function rankActionOpen(item) {
+
+    return (
+        state.action &&
+        state.action.type === 'rank' &&
+        state.action.cardId === item.card.id
+    );
+}
+
+
+function rankForm(item) {
+
+    var action = state.action;
+    var mode = RANK_MODES[action.mode];
+    var up = action.mode === 'up';
+    var target = rungFor(action.toId);
+    var values = item.values;
+
+    var oldPosition = values.position ? optionLabel('position', values.position) : '';
+    var newPositionId = positionFor(action.toId);
+    var newPosition = newPositionId ? optionLabel('position', newPositionId) : oldPosition;
+    var lastPromotion = values.promotion ? formatDate(values.promotion) : '';
+
+
+    function change(label, oldValue, newValue) {
+
+        return (
+            '<dt>' + h(label) + '</dt><dd>' +
+            (oldValue && oldValue !== newValue ? '<span class="old">' + h(oldValue) + '</span>' : '') +
+            h(newValue || '–') + '</dd>'
+        );
+    }
+
+
+    // Hinweise
+    var hints = [];
+
+    if (!state.canWrite || !state.token) {
+        hints.push(
+            'Zum Verschieben der Karte fehlt der Schreibzugriff. ' +
+            '<button type="button" class="link" data-authorize>Schreibzugriff erlauben</button>'
+        );
+    }
+
+    if (up && target && target.limit != null && target.count >= target.limit) {
+        hints.push(h(target.label + ' ist laut Listenlimit voll (' + target.count + '/' + target.limit + ').'));
+    }
+
+    if (up && item.promotion && (item.promotion.status === 'blocked' || item.promotion.status === 'waiting')) {
+
+        var open = item.promotion.reasons
+            .filter(function (reason) { return reason.type !== 'full'; })
+            .map(function (reason) { return reason.text; })
+            .concat(item.promotion.missingTrainings);
+
+        hints.push(h('Laut Beförderungskriterien gerade nicht beförderbar' + (open.length ? ': ' + open.join(', ') : '') + '.'));
+    }
+
+
+    // Zielrang wählbar (außer bei „nicht bestanden“: immer ein Rang zurück)
+    var choices = action.mode === 'fail' ? [] : rankChoices(item, up ? 'up' : 'down');
+
+    var picker = choices.length > 1
+        ? '<div class="test-pick"><span>Neuer Rang</span>' +
+              '<select data-rank-target aria-label="Neuer Rang">' +
+              choices.map(function (id) {
+                  return '<option value="' + h(id) + '"' + (id === action.toId ? ' selected' : '') + '>' + h(rankLabel(id)) + '</option>';
+              }).join('') +
+              '</select></div>'
+        : '';
+
+
+    var testPick = up
+        ? '<div class="test-pick">' +
+              '<label><input type="checkbox" data-test-toggle' + (action.test ? ' checked' : '') + '> Testzeit vergeben</label>' +
+              (action.test
+                  ? '<input type="date" data-test-date value="' + h(action.testUntil) + '" aria-label="Testzeit bis">' +
+                    '<button type="button" class="btn btn-small" data-test-days="7">7 Tage</button>' +
+                    '<button type="button" class="btn btn-small" data-test-days="14">14 Tage</button>' +
+                    '<button type="button" class="btn btn-small" data-test-days="30">30 Tage</button>'
+                  : '') +
+          '</div>'
+        : '';
+
+
+    return (
+        '<div class="action' + (up ? '' : ' down') + '" data-action-panel>' +
+            '<h3>' + h(item.card.name + mode.title) + '</h3>' +
+            picker +
+            '<dl class="changes">' +
+                change('Rang', rankLabel(item.rankId), rankLabel(action.toId)) +
+                change('Spalte', item.list.name.replace(/↓/g, '').trim(), target && target.listId ? target.label : 'keine passende Spalte') +
+                change('Position', oldPosition, newPosition) +
+                change('Letzte Beförderung', lastPromotion, up ? formatDate(isoToday()) : lastPromotion) +
+                change('Testzeit', values.testUntil ? formatDate(values.testUntil) : '', up && action.test ? 'bis ' + formatDate(action.testUntil) : 'keine') +
+            '</dl>' +
+            hints.map(function (hint) { return '<p class="action-hint">' + hint + '</p>'; }).join('') +
+            testPick +
+            '<div class="action-buttons">' +
+                '<button type="button" class="btn ' + (up ? 'primary' : 'danger') + '" data-confirm-rank' + (action.busy ? ' disabled' : '') + '>' +
+                    h(action.busy ? mode.busy : mode.button) + '</button>' +
+                '<button type="button" class="btn" data-cancel' + (action.busy ? ' disabled' : '') + '>Abbrechen</button>' +
+                (action.error ? '<span class="action-error">' + h(action.error) + '</span>' : '') +
+            '</div>' +
+        '</div>'
+    );
+}
+
+
+// ======================================================
 // ANSICHT: TESTZEITEN
 // ======================================================
 
@@ -3628,7 +3782,7 @@ function renderTests() {
 
 
     return (
-        viewHead('Testzeiten', 'Abgelaufene zuerst. „Bestanden“ und „Verlängern“ landen automatisch im Forumstext.') +
+        viewHead('Testzeiten', 'Abgelaufene zuerst. „Bestanden“, „Nicht bestanden“ und „Verlängern“ landen automatisch im Forumstext.') +
         '<section class="panel">' +
         (items.length
             ? items.map(testEntry).join('')
@@ -3659,8 +3813,12 @@ function testEntry(item) {
             '<span class="entry-side">' +
                 tag(testText(item), kind) +
                 '<button type="button" class="btn btn-small" data-test-pass="' + h(item.card.id) + '">Bestanden</button>' +
+                (rankChoices(item, 'down').length
+                    ? '<button type="button" class="btn btn-small" data-test-fail="' + h(item.card.id) + '">Nicht bestanden</button>'
+                    : '') +
                 '<button type="button" class="btn btn-small" data-test-extend="' + h(item.card.id) + '">Verlängern</button>' +
             '</span>' +
+            (rankActionOpen(item) ? rankForm(item) : '') +
             (isOpen
                 ? '<div class="action test" data-action-panel>' +
                     '<h3>Testzeit von ' + h(item.card.name) + ' verlängern</h3>' +
@@ -3794,6 +3952,24 @@ function testCell(item) {
 }
 
 
+function rankButtons(item) {
+
+    var id = h(item.card.id);
+    var open = rankActionOpen(item) ? state.action.mode : '';
+    var buttons = '';
+
+    if (rankChoices(item, 'up').length) {
+        buttons += '<button type="button" class="btn btn-small" data-rank-open="up" data-id="' + id + '" aria-pressed="' + (open === 'up') + '">Befördern</button>';
+    }
+
+    if (rankChoices(item, 'down').length) {
+        buttons += '<button type="button" class="btn btn-small" data-rank-open="down" data-id="' + id + '" aria-pressed="' + (open === 'down') + '">Degradieren</button>';
+    }
+
+    return buttons ? '<div class="row-actions">' + buttons + '</div>' : '';
+}
+
+
 function renderPeople() {
 
     var filter = state.peopleFilter || 'all';
@@ -3835,7 +4011,7 @@ function renderPeople() {
         }
 
         rows.push(
-            '<tr class="rank-row"><td colspan="7"><h3 style="--rank-color:' + h(rung.color) + '"><span class="swatch"></span>' + h(rung.label) +
+            '<tr class="rank-row"><td colspan="8"><h3 style="--rank-color:' + h(rung.color) + '"><span class="swatch"></span>' + h(rung.label) +
             ' <span class="count">' + (rung.limit != null ? rung.count + '/' + rung.limit : rung.count) + '</span></h3></td></tr>'
         );
 
@@ -3858,8 +4034,13 @@ function renderPeople() {
                     '<td><div class="cell-tags">' + (problems.length
                         ? problems.map(function (p) { return tag(p.text, p.severity === 'error' ? 'block' : p.severity === 'warning' ? 'wait' : ''); }).join('')
                         : '<span class="faint">–</span>') + '</div></td>' +
+                    '<td>' + rankButtons(item) + '</td>' +
                 '</tr>'
             );
+
+            if (rankActionOpen(item)) {
+                rows.push('<tr class="action-row"><td colspan="8">' + rankForm(item) + '</td></tr>');
+            }
         });
     });
 
@@ -3868,10 +4049,10 @@ function renderPeople() {
         viewHead('Personal', plural(items.length, 'Karte', 'Karten') + ', nach Rang gruppiert. Klick öffnet die Karte.') +
         '<div class="chips" style="margin-bottom:14px" role="group" aria-label="Filter">' + chips.join('') + '</div>' +
         '<section class="panel"><div class="table-wrap"><table>' +
-            '<thead><tr><th>Name</th><th>Rang</th><th class="col-optional">Einheit</th><th class="col-optional">Letzte Beförderung</th><th>Testzeit</th><th>Beförderung</th><th>Hinweise</th></tr></thead>' +
+            '<thead><tr><th>Name</th><th>Rang</th><th class="col-optional">Einheit</th><th class="col-optional">Letzte Beförderung</th><th>Testzeit</th><th>Beförderung</th><th>Hinweise</th><th><span class="visually-hidden">Aktion</span></th></tr></thead>' +
             '<tbody>' + (rows.length
                 ? rows.join('')
-                : '<tr><td colspan="7" class="roster-empty">Niemand passt zum Filter. <button type="button" class="link" data-reset>Filter zurücksetzen</button></td></tr>') +
+                : '<tr><td colspan="8" class="roster-empty">Niemand passt zum Filter. <button type="button" class="link" data-reset>Filter zurücksetzen</button></td></tr>') +
             '</tbody>' +
         '</table></div></section>'
     );
@@ -3884,7 +4065,8 @@ function renderPeople() {
 
 /*
  * Protokoll (board / private, nur für dich, pro Board):
- *   [{ k: 'p' | 'tb' | 'tv',     Beförderung / Testzeit bestanden / verlängert
+ *   [{ k: 'p' | 'd' | 'tb' | 'tn' | 'tv',
+ *        Beförderung / Degradierung / Testzeit bestanden / nicht bestanden / verlängert
  *      c: cardId, n: Name,
  *      f: Rang vorher, r: Rang nachher (bzw. aktueller Rang),
  *      tu: Testzeit bis, d: Datum,
@@ -3985,7 +4167,7 @@ function renderForum() {
     var log = state.forumLog;
     var tpl = state.template;
 
-    var kindLabel = { p: 'Beförderung', tb: 'Testzeit bestanden', tv: 'Testzeit verlängert' };
+    var kindLabel = { p: 'Beförderung', d: 'Degradierung', tb: 'Testzeit bestanden', tn: 'Testzeit nicht bestanden', tv: 'Testzeit verlängert' };
 
 
     var textPanel =
@@ -4035,7 +4217,9 @@ function renderForum() {
             field('h', 'Erste Zeile') +
             field('p', 'Beförderung') +
             field('pt', 'Beförderung mit Testzeit') +
+            field('d', 'Degradierung') +
             field('tb', 'Testzeit bestanden') +
+            field('tn', 'Testzeit nicht bestanden') +
             field('tv', 'Testzeit verlängert') +
             field('f', 'Letzte Zeile') +
             '<p class="tpl-help">Platzhalter: <code>{name}</code> <code>{rangAlt}</code> <code>{rangNeu}</code> <code>{rang}</code> ' +
@@ -4097,31 +4281,45 @@ function friendlyError(error) {
 
 
 // ======================================================
-// AKTION: BEFÖRDERN
+// AKTION: RANG ÄNDERN (BEFÖRDERN / DEGRADIEREN)
 // ======================================================
 
-function promote(item) {
+/*
+ * opts: { kind: 'p' | 'd' | 'tn', test: bool, testUntil: 'YYYY-MM-DD' }
+ *
+ * Nach oben:  Rang, Spalte, Position, letzte Beförderung = heute,
+ *             optional Testzeit.
+ * Nach unten: Rang, Spalte, Position, Testzeit wird gelöscht.
+ *             Letzte Beförderung bleibt unverändert.
+ */
 
-    var promotion = item.promotion;
-    var target = rungFor(promotion.toId);
-    var action = state.action;
+function changeRank(item, toId, opts) {
+
+    var target = rungFor(toId);
+    var up = rankIndexOf(toId) > rankIndexOf(item.rankId);
+    var withTest = up && opts.test;
+
+    if (!toId || toId === item.rankId) {
+        return Promise.reject(new Error('Bitte einen anderen Rang wählen.'));
+    }
 
     if (!target || !target.listId) {
-        return Promise.reject(new Error('Für ' + rankLabel(promotion.toId) + ' gibt es keine passende Spalte auf dem Board.'));
+        return Promise.reject(new Error('Für ' + rankLabel(toId) + ' gibt es keine passende Spalte auf dem Board.'));
     }
 
     if (!state.canWrite || !state.token) {
-        return Promise.reject(new Error('Zum Verschieben der Karte fehlt der Schreibzugriff. Erlaube ihn oben und versuche es erneut.'));
+        return Promise.reject(new Error('Zum Verschieben der Karte fehlt der Schreibzugriff. Erlaube ihn und versuche es erneut.'));
     }
 
-    if (action.test && !parseDate(action.testUntil)) {
+    if (withTest && !parseDate(opts.testUntil)) {
         return Promise.reject(new Error('Bitte ein Datum für die Testzeit wählen.'));
     }
 
 
     var cardId = item.card.id;
     var oldListId = item.card.idList;
-    var testUntil = action.test ? action.testUntil : '';
+    var moves = oldListId !== target.listId;
+    var testUntil = withTest ? opts.testUntil : '';
     var before;
 
 
@@ -4132,26 +4330,32 @@ function promote(item) {
         before = values;
 
         // 1. Karte verschieben (scheitert das, bleibt alles unverändert)
-        return ctRestMoveCard(t, state.token, cardId, target.listId);
+        return moves ? ctRestMoveCard(t, state.token, cardId, target.listId) : null;
     })
 
     .then(function () {
 
         var next = Object.assign({}, before, {
-            rank: promotion.toId,
-            promotion: isoToday(),
+            rank: toId,
             testUntil: testUntil
         });
 
-        var position = POSITION_BY_RANK[promotion.toId];
-        var positionField = getField(state.schema, 'position');
+        if (up) {
+            next.promotion = isoToday();
+        }
 
-        if (positionField && position && (positionField.options || []).some(function (o) { return o.id === position; })) {
+        var position = positionFor(toId);
+
+        if (position) {
             next.position = position;
         }
 
         // 2. Felder setzen – scheitert das, Karte zurückschieben
         return writeCardValues(cardId, next).catch(function (error) {
+
+            if (!moves) {
+                throw error;
+            }
 
             return ctRestMoveCard(t, state.token, cardId, oldListId).then(function () {
                 throw error;
@@ -4163,20 +4367,65 @@ function promote(item) {
 
         // 3. Protokoll für den Forumstext
         return saveLog(state.forumLog.concat([{
-            k: 'p',
+            k: opts.kind,
             c: cardId,
             n: item.card.name,
-            f: promotion.fromId,
-            r: promotion.toId,
+            f: item.rankId,
+            r: toId,
             tu: testUntil,
             d: isoToday(),
-            pv: { l: oldListId, v: pickChanged(before) }
+            pv: { l: moves ? oldListId : null, v: pickChanged(before) }
         }])).catch(function (error) {
 
-            // Beförderung ist durch – nur das Protokoll ging nicht
+            // Rangänderung ist durch – nur das Protokoll ging nicht
             state.forumError = error.message;
         });
     });
+}
+
+
+// Befördern aus „Beförderungen → Möglich“
+function promote(item) {
+
+    return changeRank(item, item.promotion.toId, {
+        kind: 'p',
+        test: state.action.test,
+        testUntil: state.action.testUntil
+    });
+}
+
+
+function openRankAction(cardId, mode) {
+
+    var item = findItem(cardId);
+
+    if (!item) {
+        return;
+    }
+
+    // Zweiter Klick auf denselben Button schließt das Feld
+    if (rankActionOpen(item) && state.action.mode === mode) {
+        state.action = null;
+        render();
+        return;
+    }
+
+    var choices = rankChoices(item, mode === 'up' ? 'up' : 'down');
+
+    if (!choices.length) {
+        return;
+    }
+
+    state.action = {
+        type: 'rank',
+        mode: mode,
+        cardId: cardId,
+        toId: choices[0],
+        test: false,
+        testUntil: isoInDays(14)
+    };
+
+    render();
 }
 
 
@@ -4383,6 +4632,30 @@ els.content.addEventListener('click', function (event) {
     }
 
 
+    // ---------- Rang ändern (Personal / Testzeit nicht bestanden) ----------
+
+    if ((el = event.target.closest('[data-rank-open]'))) {
+        openRankAction(el.getAttribute('data-id'), el.getAttribute('data-rank-open'));
+        return;
+    }
+
+    if ((el = event.target.closest('[data-test-fail]'))) {
+        openRankAction(el.getAttribute('data-test-fail'), 'fail');
+        return;
+    }
+
+    if (event.target.closest('[data-confirm-rank]')) {
+        var rankItem = findItem(state.action.cardId);
+        if (rankItem) {
+            runAction(changeRank(rankItem, state.action.toId, {
+                kind: RANK_MODES[state.action.mode].kind,
+                test: state.action.mode === 'up' && state.action.test,
+                testUntil: state.action.testUntil
+            }));
+        }
+        return;
+    }
+
     // ---------- Testzeit ----------
 
     if ((el = event.target.closest('[data-test-pass]'))) {
@@ -4457,6 +4730,12 @@ els.content.addEventListener('click', function (event) {
     }
 
 
+    // Klicks im Aktionsfeld (Auswahl, Datum, Hinweise) öffnen nicht die Karte
+    if (event.target.closest('[data-action-panel]')) {
+        return;
+    }
+
+
     // ---------- Karte öffnen ----------
 
     if ((el = event.target.closest('[data-card]'))) {
@@ -4473,12 +4752,23 @@ els.content.addEventListener('change', function (event) {
         state.action.testUntil = event.target.value;
         render();
     }
+
+    if (event.target.matches('[data-rank-target]') && state.action) {
+        state.action.toId = event.target.value;
+        state.action.error = '';
+        render();
+    }
 });
 
 
 els.content.addEventListener('keydown', function (event) {
 
     if (event.key !== 'Enter') {
+        return;
+    }
+
+    // Enter auf Buttons und Eingabefeldern nicht an die Zeile weiterreichen
+    if (event.target.closest('button, input, select, textarea, a')) {
         return;
     }
 
@@ -4554,7 +4844,7 @@ function afterRender() {
 
     if (panel && !panel.contains(document.activeElement)) {
 
-        var focus = panel.querySelector('[data-confirm-promote], [data-confirm-extend]');
+        var focus = panel.querySelector('[data-confirm-promote], [data-confirm-extend], [data-confirm-rank]');
 
         if (focus && !state.action.busy) {
             panel.scrollIntoView({ block: 'nearest' });
