@@ -1,8 +1,14 @@
 /*
- * appKey wird für t.getRestApi() gebraucht
- * (Checklisten-Punkte über die Trello-REST-API).
+ * CT Overview – Dashboard für das Clone-Trooper-Board.
+ *
+ * Aufbau dieser Datei:
+ *   1. Kopf: Trello-Client, Konstanten, Zustand
+ *   2. Datenschicht: Karten lesen und auswerten
+ *      (Pflichtfelder, Plausibilität, Testzeit, IDs, Beförderung)
+ *   3. Oberfläche: Rangleiter, Zu erledigen, Personalliste
  */
 
+// appKey wird für t.getRestApi() gebraucht (Checklisten, Listenlimits)
 var t =
     window.TrelloPowerUp.iframe(
 
@@ -14,7 +20,6 @@ var t =
             }
 
             : undefined
-
     );
 
 
@@ -23,29 +28,17 @@ var t =
 // ======================================================
 
 var MONITORED_LISTS = [
-
     'interessenten',
-
     'lance corporal',
-
     'corporal',
-
     'sergeant',
-
     'staff sergeant',
-
     'sergeant major',
-
     'lieutenant',
-
     'first lieutenant',
-
     'captain',
-
     'major',
-
     'commander'
-
 ];
 
 
@@ -55,34 +48,12 @@ var MONITORED_LISTS = [
 
 /*
  * Interessenten zählt nicht.
- *
- * Commander zählt für die Mitglieder-KPI
- * maximal einmal.
+ * Commander zählt für die Mitgliederzahl maximal einmal.
  */
 
-var MEMBER_LISTS = [
-
-    'lance corporal',
-
-    'corporal',
-
-    'sergeant',
-
-    'staff sergeant',
-
-    'sergeant major',
-
-    'lieutenant',
-
-    'first lieutenant',
-
-    'captain',
-
-    'major',
-
-    'commander'
-
-];
+var MEMBER_LISTS = MONITORED_LISTS.filter(function (name) {
+    return name !== 'interessenten';
+});
 
 
 var AUTO_REFRESH_MS =
@@ -90,225 +61,44 @@ var AUTO_REFRESH_MS =
 
 
 // ======================================================
-// STATE
+// ZUSTAND
 // ======================================================
 
 var state = {
 
-    result:
-        null,
+    loading: false,
 
-    search:
-        '',
+    schema: null,
 
-    filter:
-        'all',
+    result: null,
 
-    loading:
-        false,
+    ladder: [],
 
-    lastUpdated:
-        null,
+    lastUpdated: null,
 
-    nextRefreshAt:
-        null,
+    search: '',
 
-    tab:
-        'overview',
+    // Filter der Personalliste
+    filter: 'all',
 
-    promo:
-        null,
+    rankFilter: null,
 
-    abbrIndex:
-        {},
+    // aufgeklappte Gruppen in "Zu erledigen"
+    expanded: {},
 
-    /*
-     * Woher kommen die Checklisten-Punkte?
-     * 'rest'          REST-API, zuverlässig
-     * 'unauthorized'  Nutzer hat noch nicht autorisiert
-     * 'no-key'        kein API-Key in config.js
-     * 'error'         REST-Abruf fehlgeschlagen
-     * 'skip'          kein Rang prüft Fortbildungen
-     */
-    checklistSource:
-        null,
+    promo: null,
 
-    checklistError:
-        ''
+    abbrIndex: {},
 
+    // REST: 'ok' | 'unauthorized' | 'no-key' | 'error'
+    rest: 'ok',
+
+    restError: '',
+
+    // listId -> Listenlimit (oder null)
+    limits: null
 };
 
-
-// ======================================================
-// DOM
-// ======================================================
-
-var els = {
-
-    loading:
-        document.getElementById(
-            'loading'
-        ),
-
-    dashboard:
-        document.getElementById(
-            'dashboard'
-        ),
-
-    error:
-        document.getElementById(
-            'error'
-        ),
-
-    refreshButton:
-        document.getElementById(
-            'refreshButton'
-        ),
-
-    lastUpdated:
-        document.getElementById(
-            'lastUpdated'
-        ),
-
-    autoRefreshInfo:
-        document.getElementById(
-            'autoRefreshInfo'
-        ),
-
-    searchInput:
-        document.getElementById(
-            'searchInput'
-        ),
-
-    clearSearchButton:
-        document.getElementById(
-            'clearSearchButton'
-        ),
-
-    filterInfo:
-        document.getElementById(
-            'filterInfo'
-        ),
-
-    memberCount:
-        document.getElementById(
-            'memberCount'
-        ),
-
-    testCount:
-        document.getElementById(
-            'testCount'
-        ),
-
-    incompleteCount:
-        document.getElementById(
-            'incompleteCount'
-        ),
-
-    plausibilityCount:
-        document.getElementById(
-            'plausibilityCount'
-        ),
-
-    rankDistribution:
-        document.getElementById(
-            'rankDistribution'
-        ),
-
-    unitDistribution:
-        document.getElementById(
-            'unitDistribution'
-        ),
-
-    testRunningCount:
-        document.getElementById(
-            'testRunningCount'
-        ),
-
-    testSoonCount:
-        document.getElementById(
-            'testSoonCount'
-        ),
-
-    testExpiredCount:
-        document.getElementById(
-            'testExpiredCount'
-        ),
-
-    testRows:
-        document.getElementById(
-            'testRows'
-        ),
-
-    filteredPanel:
-        document.getElementById(
-            'filteredPanel'
-        ),
-
-    filteredTitle:
-        document.getElementById(
-            'filteredTitle'
-        ),
-
-    filteredRows:
-        document.getElementById(
-            'filteredRows'
-        ),
-
-    issueRows:
-        document.getElementById(
-            'issueRows'
-        ),
-
-    duplicateRows:
-        document.getElementById(
-            'duplicateRows'
-        ),
-
-    copyIssuesButton:
-        document.getElementById(
-            'copyIssuesButton'
-        ),
-
-    overviewView:
-        document.getElementById('overviewView'),
-
-    promoView:
-        document.getElementById('promoView'),
-
-    promoTabCount:
-        document.getElementById('promoTabCount'),
-
-    promoNotices:
-        document.getElementById('promoNotices'),
-
-    promoReadyCount:
-        document.getElementById('promoReadyCount'),
-
-    promoWaitingCount:
-        document.getElementById('promoWaitingCount'),
-
-    promoBlockedCount:
-        document.getElementById('promoBlockedCount'),
-
-    promoReadyRows:
-        document.getElementById('promoReadyRows'),
-
-    promoWaitingRows:
-        document.getElementById('promoWaitingRows'),
-
-    promoBlockedRows:
-        document.getElementById('promoBlockedRows'),
-
-    copyPromoButton:
-        document.getElementById('copyPromoButton')
-
-};
-
-
-// ======================================================
-// LISTENNAME NORMALISIEREN
-// ======================================================
 
 function normalizeListName(name) {
 
@@ -326,7 +116,16 @@ function normalizeListName(name) {
 
         .trim()
 
-        .toLowerCase();
+        .toLowerCase()
+
+        /*
+         * Auf den Boards heißt die Spalte "Interesenten"
+         * (ein s) – beide Schreibweisen gelten.
+         */
+        .replace(
+            /^interesenten$/,
+            'interessenten'
+        );
 }
 
 
@@ -1196,6 +995,7 @@ function openCard(card) {
 // BOARD ANALYSIEREN
 // ======================================================
 
+
 function analyze(
     schema,
     cards,
@@ -2004,6 +1804,9 @@ function buildResult(
                         promotionDate:
                             values.promotion || '',
 
+                        testUntil:
+                            values.testUntil || '',
+
                         labels:
                             card.labels || [],
 
@@ -2318,1202 +2121,150 @@ function getItemPriority(item) {
 // SUCHE
 // ======================================================
 
-function matchesSearch(item) {
 
-    var query =
-        state.search
-            .trim()
-            .toLowerCase();
-
-
-    if (!query) {
-
-        return true;
-
-    }
-
-
-    var name =
-        String(
-            item.card.name ||
-            ''
-        ).toLowerCase();
-
-
-    var id =
-        String(
-            item.ctId ||
-            ''
-        ).toLowerCase();
-
-
-    return (
-
-        name.indexOf(
-            query
-        ) !== -1
-
-        ||
-
-        id.indexOf(
-            query
-        ) !== -1
-
-    );
-}
-
-
-// ======================================================
-// KPI FILTER
-// ======================================================
-
-function matchesFilter(item) {
+function copyText(text) {
 
     if (
-        state.filter ===
-        'members'
+        navigator.clipboard
+
+        &&
+
+        navigator.clipboard.writeText
     ) {
 
-        return item.isMember;
-
-    }
-
-
-    if (
-        state.filter ===
-        'tests'
-    ) {
-
-        return hasValue(
-            item.values.testUntil
+        return navigator.clipboard.writeText(
+            text
         );
 
     }
 
 
-    if (
-        state.filter ===
-        'incomplete'
-    ) {
-
-        return (
-            item.missing.length >
-            0
-        );
-
-    }
-
-
-    if (
-        state.filter ===
-        'plausibility'
-    ) {
-
-        return (
-            item.plausibilityIssues.length >
-            0
-        );
-
-    }
-
-
-    return true;
-}
-
-
-// ======================================================
-// GEFILTERTE ITEMS
-// ======================================================
-
-function getFilteredItems() {
-
-    if (
-        !state.result
-    ) {
-
-        return [];
-
-    }
-
-
-    return state.result.items.filter(
-        function (item) {
-
-            return (
-
-                matchesSearch(
-                    item
-                )
-
-                &&
-
-                matchesFilter(
-                    item
-                )
-
-            );
-
-        }
-    );
-}
-
-
-function getVisibleItemIds() {
-
-    var ids =
-        {};
-
-
-    getFilteredItems().forEach(
-        function (item) {
-
-            ids[
-                item.card.id
-            ] =
-                true;
-
-        }
-    );
-
-
-    return ids;
-}
-
-
-// ======================================================
-// HAUPT-RENDER
-// ======================================================
-
-function renderResult(result) {
-
-    els.memberCount.textContent =
-        result.memberCount;
-
-
-    els.testCount.textContent =
-        result.testCount;
-
-
-    els.incompleteCount.textContent =
-        result.incompleteCount;
-
-
-    els.plausibilityCount.textContent =
-        result.plausibilityCount;
-
-
-    els.testRunningCount.textContent =
-        result.testRunning;
-
-
-    els.testSoonCount.textContent =
-        result.testSoon;
-
-
-    els.testExpiredCount.textContent =
-        result.testExpired;
-
-
-    renderDistribution(
-
-        result.ranks,
-
-        els.rankDistribution,
-
-        'Keine Ränge konfiguriert.'
-
-    );
-
-
-    renderDistribution(
-
-        result.units,
-
-        els.unitDistribution,
-
-        'Keine Untereinheiten konfiguriert.'
-
-    );
-
-
-    renderFilteredViews();
-}
-
-
-// ======================================================
-// VERTEILUNG
-// ======================================================
-
-function renderDistribution(
-    items,
-    container,
-    emptyText
-) {
-
-    container.innerHTML =
-        '';
-
-
-    if (
-        !items.length
-    ) {
-
-        container.innerHTML =
-
-            '<div class="empty">' +
-
-                escapeHtml(
-                    emptyText
-                ) +
-
-            '</div>';
-
-
-        return;
-
-    }
-
-
-    var max =
-        Math.max.apply(
-
-            null,
-
-            items.map(
-                function (item) {
-
-                    return item.count;
-
-                }
-            ).concat(
-                [1]
-            )
-
-        );
-
-
-    items.forEach(
-        function (item) {
-
-            var row =
-                document.createElement(
-                    'div'
-                );
-
-
-            row.className =
-                'distribution-row';
-
-
-            var width =
-                (
-                    item.count /
-                    max
-                ) * 100;
-
-
-            row.innerHTML =
-
-                '<div class="distribution-name" title="' +
-
-                    escapeHtml(
-                        item.label
-                    ) +
-
-                '">' +
-
-                    escapeHtml(
-                        item.label
-                    ) +
-
-                '</div>' +
-
-                '<div class="distribution-track">' +
-
-                    '<div class="distribution-fill" style="width:' +
-
-                        width +
-
-                        '%;background:' +
-
-                        getCtColorHex(
-                            item.color
-                        ) +
-
-                    '"></div>' +
-
-                '</div>' +
-
-                '<div class="distribution-count">' +
-
-                    item.count +
-
-                '</div>';
-
-
-            container.appendChild(
-                row
-            );
-
-        }
-    );
-}
-
-
-// ======================================================
-// FILTER VIEWS
-// ======================================================
-
-function renderFilteredViews() {
-
-    if (
-        !state.result
-    ) {
-
-        return;
-
-    }
-
-
-    updateKpiState();
-
-
-    updateFilterInfo();
-
-
-    var visibleIds =
-        getVisibleItemIds();
-
-
-    renderFilteredCards(
-        getFilteredItems()
-    );
-
-
-    renderTests(
-
-        state.result.tests.filter(
-            function (test) {
-
-                return visibleIds[
-                    test.card.id
-                ];
-
-            }
-        )
-
-    );
-
-
-    renderIssues(
-
-        state.result.issues.filter(
-            function (item) {
-
-                return visibleIds[
-                    item.card.id
-                ];
-
-            }
-        )
-
-    );
-
-
-    renderDuplicates(
-
-        state.result.duplicateIds,
-
-        visibleIds
-
-    );
-
-
-    renderPromotions();
-}
-
-
-// ======================================================
-// KPI STATUS
-// ======================================================
-
-function updateKpiState() {
-
-    document.querySelectorAll(
-        '.stat-card[data-filter]'
-    ).forEach(
-        function (card) {
-
-            card.classList.toggle(
-
-                'active',
-
-                card.getAttribute(
-                    'data-filter'
-                ) ===
-                state.filter
-
-            );
-
-        }
-    );
-}
-
-
-// ======================================================
-// FILTER INFO
-// ======================================================
-
-function updateFilterInfo() {
-
-    /*
-     * Im Beförderungs-Tab gelten KPI-Filter nicht,
-     * dort wirkt nur die Suche direkt auf die Listen.
-     */
-
-    if (
-        state.tab ===
-        'promo'
-    ) {
-
-        els.filterInfo.classList.remove(
-            'visible'
-        );
-
-        return;
-    }
-
-
-    var labels = {
-
-        members:
-            'Mitglieder gesamt',
-
-        tests:
-            'Aktive Testzeiten',
-
-        incomplete:
-            'Unvollständige Karten',
-
-        plausibility:
-            'Plausibilitätsfehler'
-
-    };
-
-
-    var parts =
-        [];
-
-
-    if (
-        state.filter !==
-        'all'
-    ) {
-
-        parts.push(
-
-            'Filter: ' +
-            labels[
-                state.filter
-            ]
-
-        );
-
-    }
-
-
-    if (
-        state.search
-    ) {
-
-        parts.push(
-
-            'Suche: „' +
-            state.search +
-            '“'
-
-        );
-
-    }
-
-
-    if (
-        !parts.length
-    ) {
-
-        els.filterInfo.classList.remove(
-            'visible'
-        );
-
-
-        els.filterInfo.textContent =
-            '';
-
-
-        return;
-
-    }
-
-
-    els.filterInfo.textContent =
-
-        parts.join(
-            ' · '
-        )
-
-        +
-
-        ' · '
-
-        +
-
-        getFilteredItems().length
-
-        +
-
-        ' Karte(n)';
-
-
-    els.filterInfo.classList.add(
-        'visible'
-    );
-}
-
-
-// ======================================================
-// FILTERERGEBNISSE
-// ======================================================
-
-function renderFilteredCards(items) {
-
-    var shouldShow =
-
-        state.filter !==
-        'all'
-
-        ||
-
-        state.search.length >
-        0;
-
-
-    els.filteredPanel.style.display =
-        shouldShow
-
-            ? 'block'
-
-            : 'none';
-
-
-    if (
-        !shouldShow
-    ) {
-
-        return;
-
-    }
-
-
-    els.filteredTitle.textContent =
-        state.search
-
-            ? 'Such-/Filterergebnisse'
-
-            : 'Gefilterte Karten';
-
-
-    els.filteredRows.innerHTML =
-        '';
-
-
-    if (
-        !items.length
-    ) {
-
-        els.filteredRows.innerHTML =
-            '<div class="empty">Keine passenden Karten gefunden.</div>';
-
-
-        return;
-
-    }
-
-
-    items.forEach(
-        function (item) {
-
-            var row =
-                document.createElement(
-                    'div'
-                );
-
-
-            row.className =
-                'card-result-row';
-
-
-            var meta =
-                [];
-
-
-            if (
-                item.ctId
-            ) {
-
-                meta.push(
-                    'ID ' +
-                    item.ctId
-                );
-
-            }
-
-
-            meta.push(
-                item.list.name
-            );
-
-
-            row.innerHTML =
-
-                '<div>' +
-
-                    '<div class="card-name">' +
-
-                        escapeHtml(
-                            item.card.name
-                        ) +
-
-                    '</div>' +
-
-                    '<div class="subtext">' +
-
-                        escapeHtml(
-                            meta.join(
-                                ' · '
-                            )
-                        ) +
-
-                    '</div>' +
-
-                '</div>' +
-
-                '<span class="open-hint">Öffnen ›</span>';
-
-
-            row.addEventListener(
-                'click',
-                function () {
-
-                    openCard(
-                        item.card
-                    );
-
-                }
-            );
-
-
-            els.filteredRows.appendChild(
-                row
-            );
-
-        }
-    );
-}
-
-
-// ======================================================
-// TESTZEITEN
-// ======================================================
-
-function renderTests(tests) {
-
-    els.testRows.innerHTML =
-        '';
-
-
-    if (
-        !tests.length
-    ) {
-
-        els.testRows.innerHTML =
-            '<div class="empty">Keine passenden Testzeiten.</div>';
-
-
-        return;
-
-    }
-
-
-    tests.forEach(
-        function (item) {
-
-            var row =
-                document.createElement(
-                    'div'
-                );
-
-
-            row.className =
-                'data-row';
-
-
-            var badgeClass =
-                'badge-green';
-
-
-            if (
-                item.status.id ===
-                'soon'
-            ) {
-
-                badgeClass =
-                    'badge-yellow';
-
-            }
-
-
-            if (
-                item.status.id ===
-                'expired'
-            ) {
-
-                badgeClass =
-                    'badge-red';
-
-            }
-
-
-            row.innerHTML =
-
-                '<div>' +
-
-                    '<div class="card-name">' +
-
-                        escapeHtml(
-                            item.card.name
-                        ) +
-
-                    '</div>' +
-
-                    '<div class="subtext">' +
-
-                        escapeHtml(
-                            formatDate(
-                                item.date
-                            )
-                        ) +
-
-                    '</div>' +
-
-                '</div>' +
-
-                '<span class="badge ' +
-
-                    badgeClass +
-
-                '">' +
-
-                    escapeHtml(
-                        item.status.label
-                    ) +
-
-                '</span>';
-
-
-            row.addEventListener(
-                'click',
-                function () {
-
-                    openCard(
-                        item.card
-                    );
-
-                }
-            );
-
-
-            els.testRows.appendChild(
-                row
-            );
-
-        }
-    );
-}
-
-
-// ======================================================
-// ISSUE STYLE
-// ======================================================
-
-function getIssueClass(problem) {
-
-    if (
-        problem.severity ===
-        'error'
-    ) {
-
-        return 'issue-error';
-
-    }
-
-
-    if (
-        problem.severity ===
-        'warning'
-    ) {
-
-        return 'issue-warning';
-
-    }
-
-
-    return 'issue-muted';
-}
-
-
-// ======================================================
-// AUFFÄLLIGKEITEN
-// ======================================================
-
-function renderIssues(issues) {
-
-    els.issueRows.innerHTML =
-        '';
-
-
-    els.copyIssuesButton.disabled =
-        issues.length ===
-        0;
-
-
-    if (
-        !issues.length
-    ) {
-
-        els.issueRows.innerHTML =
-            '<div class="empty">✓ Keine passenden Auffälligkeiten gefunden.</div>';
-
-
-        return;
-
-    }
-
-
-    issues.forEach(
-        function (item) {
-
-            var row =
-                document.createElement(
-                    'div'
-                );
-
-
-            row.className =
-                'issue-row';
-
-
-            var tags =
-                item.problems
-
-                .slice()
-
-                .sort(
-                    function (
-                        a,
-                        b
-                    ) {
-
-                        return (
-
-                            (
-                                b.priority ||
-                                0
-                            )
-
-                            -
-
-                            (
-                                a.priority ||
-                                0
-                            )
-
-                        );
-
-                    }
-                )
-
-                .map(
-                    function (problem) {
-
-                        return (
-
-                            '<span class="issue ' +
-
-                            getIssueClass(
-                                problem
-                            ) +
-
-                            '">' +
-
-                            escapeHtml(
-                                problem.text
-                            ) +
-
-                            '</span>'
-
-                        );
-
-                    }
-                )
-
-                .join('');
-
-
-            var meta =
-                item.ctId
-
-                    ? (
-                        'ID ' +
-                        item.ctId +
-                        ' · ' +
-                        item.list.name
-                    )
-
-                    : item.list.name;
-
-
-            row.innerHTML =
-
-                '<div>' +
-
-                    '<div class="card-name">' +
-
-                        escapeHtml(
-                            item.card.name
-                        ) +
-
-                    '</div>' +
-
-                    '<div class="subtext">' +
-
-                        escapeHtml(
-                            meta
-                        ) +
-
-                    '</div>' +
-
-                '</div>' +
-
-                '<div class="issue-tags">' +
-
-                    tags +
-
-                '</div>';
-
-
-            row.addEventListener(
-                'click',
-                function () {
-
-                    openCard(
-                        item.card
-                    );
-
-                }
-            );
-
-
-            els.issueRows.appendChild(
-                row
-            );
-
-        }
-    );
-}
-
-
-// ======================================================
-// DOPPELTE IDS
-// ======================================================
-
-function renderDuplicates(
-    groups,
-    visibleIds
-) {
-
-    els.duplicateRows.innerHTML =
-        '';
-
-
-    var visibleGroups =
-        groups
-
-        .map(
-            function (group) {
-
-                return {
-
-                    id:
-                        group.id,
-
-                    items:
-                        group.items.filter(
-                            function (item) {
-
-                                return visibleIds[
-                                    item.card.id
-                                ];
-
-                            }
-                        )
-
-                };
-
-            }
-        )
-
-        .filter(
-            function (group) {
-
-                return (
-                    group.items.length >
-                    0
-                );
-
-            }
-        );
-
-
-    if (
-        !visibleGroups.length
-    ) {
-
-        els.duplicateRows.innerHTML =
-            '<div class="empty">✓ Keine passenden doppelten IDs gefunden.</div>';
-
-
-        return;
-
-    }
-
-
-    visibleGroups.forEach(
-        function (group) {
-
-            var wrapper =
-                document.createElement(
-                    'div'
-                );
-
-
-            wrapper.className =
-                'duplicate-group';
-
-
-            var title =
-                document.createElement(
-                    'div'
-                );
-
-
-            title.className =
-                'duplicate-id';
-
-
-            title.textContent =
-                'ID ' +
-                group.id;
-
-
-            wrapper.appendChild(
-                title
-            );
-
-
-            group.items.forEach(
-                function (item) {
-
-                    var button =
-                        document.createElement(
-                            'button'
-                        );
-
-
-                    button.type =
-                        'button';
-
-
-                    button.className =
-                        'duplicate-card';
-
-
-                    button.textContent =
-                        item.card.name;
-
-
-                    button.addEventListener(
-                        'click',
-                        function () {
-
-                            openCard(
-                                item.card
-                            );
-
-                        }
+    return new Promise(
+        function (
+            resolve,
+            reject
+        ) {
+
+            try {
+
+                var textarea =
+                    document.createElement(
+                        'textarea'
                     );
 
 
-                    wrapper.appendChild(
-                        button
+                textarea.value =
+                    text;
+
+
+                textarea.style.position =
+                    'fixed';
+
+
+                textarea.style.opacity =
+                    '0';
+
+
+                document.body.appendChild(
+                    textarea
+                );
+
+
+                textarea.focus();
+
+
+                textarea.select();
+
+
+                var ok =
+                    document.execCommand(
+                        'copy'
+                    );
+
+
+                document.body.removeChild(
+                    textarea
+                );
+
+
+                if (!ok) {
+
+                    throw new Error(
+                        'copy-failed'
                     );
 
                 }
-            );
 
 
-            els.duplicateRows.appendChild(
-                wrapper
-            );
+                resolve();
 
-        }
-    );
-}
+            } catch (error) {
 
+                reject(
+                    error
+                );
 
-// ======================================================
-// SICHTBARE AUFFÄLLIGKEITEN
-// ======================================================
-
-function getVisibleIssues() {
-
-    if (
-        !state.result
-    ) {
-
-        return [];
-
-    }
-
-
-    var visibleIds =
-        getVisibleItemIds();
-
-
-    return state.result.issues.filter(
-        function (item) {
-
-            return visibleIds[
-                item.card.id
-            ];
+            }
 
         }
     );
 }
 
 
-// ======================================================
-// DISCORD TEXT
-// ======================================================
+
+function promoNeedsChecklists() {
+
+    return !!(
+        state.promo &&
+        state.promo.ranks.some(function (rank) {
+            return rank.on && rank.training;
+        })
+    );
+}
+
+
+function markUnverifiedChecklists(cards) {
+
+    cards.forEach(function (card) {
+
+        var lists =
+            card.checklists || [];
+
+
+        var loaded =
+            lists.reduce(function (sum, list) {
+
+                return sum + (
+                    Array.isArray(list.checkItems)
+                        ? list.checkItems.length
+                        : 0
+                );
+
+            }, 0);
+
+
+        var expected =
+            card.badges &&
+            typeof card.badges.checkItems === 'number'
+
+                ? card.badges.checkItems
+
+                : null;
+
+
+        if (
+            expected === null ||
+            expected !== loaded
+        ) {
+
+            lists.forEach(function (list) {
+                list.checkItems = undefined;
+            });
+        }
+    });
+}
+
+
 
 function buildDiscordIssueText(issues) {
 
@@ -3645,1219 +2396,256 @@ function buildDiscordIssueText(issues) {
 // COPY
 // ======================================================
 
-function copyText(text) {
-
-    if (
-        navigator.clipboard
-
-        &&
-
-        navigator.clipboard.writeText
-    ) {
-
-        return navigator.clipboard.writeText(
-            text
-        );
-
-    }
-
-
-    return new Promise(
-        function (
-            resolve,
-            reject
-        ) {
-
-            try {
-
-                var textarea =
-                    document.createElement(
-                        'textarea'
-                    );
-
-
-                textarea.value =
-                    text;
-
-
-                textarea.style.position =
-                    'fixed';
-
-
-                textarea.style.opacity =
-                    '0';
-
-
-                document.body.appendChild(
-                    textarea
-                );
-
-
-                textarea.focus();
-
-
-                textarea.select();
-
-
-                var ok =
-                    document.execCommand(
-                        'copy'
-                    );
-
-
-                document.body.removeChild(
-                    textarea
-                );
-
-
-                if (!ok) {
-
-                    throw new Error(
-                        'copy-failed'
-                    );
-
-                }
-
-
-                resolve();
-
-            } catch (error) {
-
-                reject(
-                    error
-                );
-
-            }
-
-        }
-    );
-}
-
-
-function flashCopyButton(text) {
-
-    var original =
-        'Auffälligkeiten kopieren';
-
-
-    els.copyIssuesButton.textContent =
-        text;
-
-
-    setTimeout(
-        function () {
-
-            els.copyIssuesButton.textContent =
-                original;
-
-        },
-        1800
-    );
-}
 
 
 // ======================================================
-// DASHBOARD LADEN
+// ======================================================
+//
+//   OBERFLÄCHE
+//
+//   Rangleiter (links), Zu erledigen (rechts),
+//   Personalliste (unten). Alles wird aus state.result
+//   neu gezeichnet – keine versteckten Zwischenstände.
+//
+// ======================================================
 // ======================================================
 
-function loadDashboard(options) {
 
-    options =
-        options ||
-        {};
-
-
-    if (
-        state.loading
-    ) {
-
-        return Promise.resolve();
-
-    }
-
-
-    state.loading =
-        true;
-
-
-    els.refreshButton.disabled =
-        true;
-
-
-    els.error.style.display =
-        'none';
-
-
-    if (
-        !options.silent
-
-        ||
-
-        !state.result
-    ) {
-
-        els.loading.style.display =
-            'block';
-
-
-        els.dashboard.style.display =
-            'none';
-
-    }
-
-
-    return Promise.all([
-
-        t.get(
-            'board',
-            'shared',
-            'ctSchema',
-            null
-        ),
-
-        t.cards(
-            'id',
-            'name',
-            'idList',
-            'url',
-            'shortLink',
-            'labels',
-            'checklists',
-            'badges'
-        ),
-
-        t.lists(
-            'id',
-            'name'
-        ),
-
-        t.get(
-            'board',
-            'shared',
-            'ctPromo',
-            null
-        ),
-
-        t.board(
-            'labels'
-        ).catch(function () {
-
-            return { labels: [] };
-
-        })
-
-    ])
-
-    .then(
-        function (values) {
-
-            var schema =
-                ctDecodeSchema(
-                    values[0]
-                );
-
-
-            state.promo =
-                ctDecodePromo(
-
-                    values[3],
-
-                    schema,
-
-                    (
-                        values[4] &&
-                        values[4].labels
-                    ) || []
-
-                );
-
-
-            state.abbrIndex =
-                ctBuildAbbrIndex(
-                    state.promo
-                );
-
-
-            var cards =
-                values[1] ||
-                [];
-
-
-            return loadChecklists(
-                cards
-            ).then(function () {
-
-                return analyze(
-
-                    schema,
-
-                    cards,
-
-                    values[2] ||
-                    []
-
-                );
-
-            });
-
-        }
-    )
-
-    .then(
-        function (result) {
-
-            state.result =
-                result;
-
-
-            state.lastUpdated =
-                new Date();
-
-
-            state.nextRefreshAt =
-                Date.now() +
-                AUTO_REFRESH_MS;
-
-
-            renderResult(
-                result
-            );
-
-
-            els.lastUpdated.textContent =
-
-                'Zuletzt aktualisiert: ' +
-
-                formatTime(
-                    state.lastUpdated
-                );
-
-
-            els.loading.style.display =
-                'none';
-
-
-            els.dashboard.style.display =
-                'block';
-
-        }
-    )
-
-    .catch(
-        function (error) {
-
-            console.error(
-                'CT Dashboard Error:',
-                error
-            );
-
-
-            els.error.textContent =
-
-                'CT Overview konnte nicht geladen werden: '
-
-                +
-
-                (
-                    error.message ||
-                    'Unbekannter Fehler'
-                );
-
-
-            els.error.style.display =
-                'block';
-
-
-            els.loading.style.display =
-                'none';
-
-
-            if (
-                state.result
-            ) {
-
-                els.dashboard.style.display =
-                    'block';
-
-            }
-
-        }
-    )
-
-    .then(
-        function () {
-
-            state.loading =
-                false;
-
-
-            els.refreshButton.disabled =
-                false;
-
-        }
-    );
-}
-
-
-// ======================================================
-// AUTO REFRESH
-// ======================================================
-
-function updateAutoRefreshInfo() {
-
-    if (
-        !state.nextRefreshAt
-    ) {
-
-        els.autoRefreshInfo.textContent =
-            'Auto-Refresh: 60 s';
-
-
-        return;
-
-    }
-
-
-    var seconds =
-        Math.max(
-
-            0,
-
-            Math.ceil(
-
-                (
-                    state.nextRefreshAt -
-                    Date.now()
-                )
-
-                /
-
-                1000
-
-            )
-
-        );
-
-
-    els.autoRefreshInfo.textContent =
-
-        'Auto-Refresh in ' +
-        seconds +
-        ' s';
-
-
-    if (
-        seconds <=
-        0
-
-        &&
-
-        !state.loading
-    ) {
-
-        loadDashboard({
-            silent:
-                true
-        });
-
-    }
-}
-
-
-// ======================================================
-// EVENTS
-// ======================================================
-
-els.refreshButton.addEventListener(
-    'click',
-    function () {
-
-        loadDashboard({
-            silent:
-                !!state.result
-        });
-
-    }
-);
-
-
-els.searchInput.addEventListener(
-    'input',
-    function () {
-
-        state.search =
-            els.searchInput.value
-                .trim();
-
-
-        els.clearSearchButton.style.visibility =
-            state.search
-
-                ? 'visible'
-
-                : 'hidden';
-
-
-        renderFilteredViews();
-
-    }
-);
-
-
-els.clearSearchButton.addEventListener(
-    'click',
-    function () {
-
-        els.searchInput.value =
-            '';
-
-
-        state.search =
-            '';
-
-
-        els.clearSearchButton.style.visibility =
-            'hidden';
-
-
-        renderFilteredViews();
-
-
-        els.searchInput.focus();
-
-    }
-);
-
-
-document.querySelectorAll(
-    '.stat-card[data-filter]'
-).forEach(
-    function (card) {
-
-        card.addEventListener(
-            'click',
-            function () {
-
-                var selected =
-                    card.getAttribute(
-                        'data-filter'
-                    );
-
-
-                state.filter =
-                    state.filter ===
-                    selected
-
-                        ? 'all'
-
-                        : selected;
-
-
-                renderFilteredViews();
-
-            }
-        );
-
-
-        card.addEventListener(
-            'keydown',
-            function (event) {
-
-                if (
-                    event.key ===
-                    'Enter'
-
-                    ||
-
-                    event.key ===
-                    ' '
-                ) {
-
-                    event.preventDefault();
-
-
-                    card.click();
-
-                }
-
-            }
-        );
-
-    }
-);
-
-
-els.copyIssuesButton.addEventListener(
-    'click',
-    function () {
-
-        var issues =
-            getVisibleIssues();
-
-
-        if (
-            !issues.length
-        ) {
-
-            return;
-
-        }
-
-
-        copyText(
-            buildDiscordIssueText(
-                issues
-            )
-        )
-
-        .then(
-            function () {
-
-                flashCopyButton(
-                    'Kopiert ✓'
-                );
-
-            }
-        )
-
-        .catch(
-            function (error) {
-
-                console.error(
-                    'CT Dashboard Copy Error:',
-                    error
-                );
-
-
-                flashCopyButton(
-                    'Kopieren fehlgeschlagen'
-                );
-
-            }
-        );
-
-    }
-);
-
-
-// ======================================================
-// TABS
-// ======================================================
-
-function switchTab(tab) {
-
-    state.tab =
-        tab;
-
-
-    document.querySelectorAll('.tab-button[data-tab]').forEach(
-        function (button) {
-
-            button.classList.toggle(
-                'active',
-                button.getAttribute('data-tab') === tab
-            );
-        }
-    );
-
-
-    els.overviewView.hidden =
-        tab !== 'overview';
-
-
-    els.promoView.hidden =
-        tab !== 'promo';
-
-
-    updateFilterInfo();
-}
-
-
-document.querySelectorAll('.tab-button[data-tab]').forEach(
-    function (button) {
-
-        button.addEventListener(
-            'click',
-            function () {
-
-                switchTab(
-                    button.getAttribute('data-tab')
-                );
-            }
-        );
-    }
-);
-
-
-// ======================================================
-// BEFÖRDERUNG: DATEN
-// ======================================================
-
-var PROMO_REASON_CLASS = {
-    wait: 'issue-warning',
-    date: 'issue-error',
-    strike: 'issue-error',
-    training: 'issue-error',
-    plaus: 'issue-error',
-    complete: 'issue-error'
+var els = {
+    summary: document.getElementById('summary'),
+    search: document.getElementById('search'),
+    refresh: document.getElementById('refresh'),
+    updated: document.getElementById('updated'),
+    notices: document.getElementById('notices'),
+    loading: document.getElementById('loading'),
+    error: document.getElementById('error'),
+    content: document.getElementById('content'),
+    facts: document.getElementById('facts'),
+    ladder: document.getElementById('ladder'),
+    units: document.getElementById('units'),
+    queue: document.getElementById('queue'),
+    queueSummary: document.getElementById('queueSummary'),
+    rosterFilters: document.getElementById('rosterFilters'),
+    roster: document.getElementById('roster')
 };
 
 
-function getPromotionGroups() {
+// ======================================================
+// THEME VON TRELLO ÜBERNEHMEN
+// ======================================================
 
-    var groups = {
-        ready: [],
-        waiting: [],
-        blocked: []
-    };
+(function () {
 
+    try {
 
-    if (!state.result) {
-        return groups;
-    }
-
-
-    state.result.items.forEach(function (item) {
+        var context =
+            t.getContext() || {};
 
         if (
-            !item.promotion ||
-            !matchesSearch(item)
+            context.theme === 'dark' ||
+            context.theme === 'light'
         ) {
-            return;
+            document.documentElement.setAttribute(
+                'data-theme',
+                context.theme
+            );
         }
 
-        groups[item.promotion.status].push(item);
-    });
+    } catch (error) {
+        // Ohne Kontext gilt die Systemeinstellung
+    }
+})();
 
 
-    function byName(a, b) {
+// ======================================================
+// KLEINE HELFER
+// ======================================================
 
-        return String(a.card.name || '').localeCompare(
-            String(b.card.name || ''),
-            'de'
-        );
+function h(text) {
+
+    return escapeHtml(
+        text == null ? '' : String(text)
+    );
+}
+
+
+function tag(text, kind, title) {
+
+    return (
+        '<span class="tag ' + (kind || '') + '"' +
+        (title ? ' title="' + h(title) + '"' : '') +
+        '>' + h(text) + '</span>'
+    );
+}
+
+
+function shortDate(value) {
+
+    var date =
+        parseDate(value);
+
+    if (!date) {
+        return '';
     }
 
+    return (
+        String(date.getDate()).padStart(2, '0') + '.' +
+        String(date.getMonth() + 1).padStart(2, '0') + '.'
+    );
+}
 
-    function rankIndex(item) {
 
-        var ranks =
-            state.promo
-                ? state.promo.ranks
-                : [];
+function daysSince(value) {
 
-        return ranks.findIndex(function (rank) {
-            return rank.id === item.promotion.fromId;
+    var date =
+        parseDate(value);
+
+    if (!date) {
+        return null;
+    }
+
+    return Math.round(
+        (getToday().getTime() - date.getTime()) / 86400000
+    );
+}
+
+
+function plural(count, one, many) {
+
+    return count + ' ' + (count === 1 ? one : many);
+}
+
+
+function rankColor(rankId) {
+
+    var field =
+        state.schema
+            ? getField(state.schema, 'rank')
+            : null;
+
+    var option =
+        field && (field.options || []).find(function (item) {
+            return item.id === rankId;
         });
-    }
 
-
-    // Möglich: höchster Rang zuerst, dann Name
-    groups.ready.sort(function (a, b) {
-        return rankIndex(b) - rankIndex(a) || byName(a, b);
-    });
-
-
-    // Wartezeit: frühestes Datum zuerst
-    groups.waiting.sort(function (a, b) {
-        return a.promotion.earliest.localeCompare(b.promotion.earliest) || byName(a, b);
-    });
-
-
-    // Blockiert: am wenigsten offen zuerst
-    groups.blocked.sort(function (a, b) {
-
-        function weight(item) {
-
-            var blocking =
-                item.promotion.reasons.filter(function (reason) {
-                    return reason.type !== 'wait';
-                }).length;
-
-            return blocking * 100 + item.promotion.missingTrainings.length;
-        }
-
-        return weight(a) - weight(b) || byName(a, b);
-    });
-
-
-    return groups;
+    return option
+        ? getCtColorHex(option.color)
+        : '';
 }
 
 
-// ======================================================
-// BEFÖRDERUNG: RENDER
-// ======================================================
+function rankLabel(rankId) {
 
-function renderPromotions() {
+    var field =
+        state.schema
+            ? getField(state.schema, 'rank')
+            : null;
 
-    if (!state.result) {
-        return;
+    var option =
+        field && (field.options || []).find(function (item) {
+            return item.id === rankId;
+        });
+
+    if (!option) {
+        return '';
     }
 
-
-    var groups =
-        getPromotionGroups();
-
-
-    // Tab-Zähler ohne Suche, damit er stabil bleibt
-    var totalReady =
-        state.result.items.filter(function (item) {
-            return item.promotion && item.promotion.status === 'ready';
-        }).length;
-
-
-    els.promoTabCount.textContent =
-        totalReady;
-
-    els.promoTabCount.classList.toggle(
-        'has-items',
-        totalReady > 0
-    );
-
-
-    els.promoReadyCount.textContent =
-        groups.ready.length;
-
-    els.promoWaitingCount.textContent =
-        groups.waiting.length;
-
-    els.promoBlockedCount.textContent =
-        groups.blocked.length;
-
-
-    renderPromotionNotices();
-
-
-    renderPromotionRows(
-        els.promoReadyRows,
-        groups.ready,
-        'Aktuell kann niemand befördert werden.'
-    );
-
-    renderPromotionRows(
-        els.promoWaitingRows,
-        groups.waiting,
-        'Niemand wartet nur noch auf die Mindestzeit.'
-    );
-
-    renderPromotionRows(
-        els.promoBlockedRows,
-        groups.blocked,
-        'Keine blockierten Karten.'
-    );
-
-
-    els.copyPromoButton.disabled =
-        !groups.ready.length &&
-        !groups.waiting.length;
+    return option.id === 'private-first-class'
+        ? 'Interessent'
+        : option.label;
 }
 
 
-function renderPromotionNotices() {
+function optionLabel(fieldId, value) {
 
-    var notices =
-        [];
+    var field =
+        state.schema
+            ? getField(state.schema, fieldId)
+            : null;
+
+    if (!field || !value) {
+        return '';
+    }
+
+    var id =
+        ctNormalizeValue(field, value);
+
+    var option =
+        (field.options || []).find(function (item) {
+            return item.id === id;
+        });
+
+    return option
+        ? option.label
+        : String(value);
+}
 
 
-    if (
+function abbr(rankId) {
+
+    var rank =
         state.promo &&
-        state.promo.isDefault
-    ) {
-
-        notices.push({
-            type: 'info',
-            html:
-                'Es gelten die <strong>Standard-Kriterien</strong> ' +
-                '(7 Tage Wartezeit, kein Strike, Fortbildungen). ' +
-                'Anpassen unter <strong>CT Fields → Beförderungskriterien</strong>.'
+        state.promo.ranks.find(function (item) {
+            return item.id === rankId;
         });
-    }
 
-
-    var unreadable =
-        state.result.items.filter(function (item) {
-            return item.promotion && item.promotion.checklistUnreadable;
-        }).length;
-
-
-    if (state.checklistSource === 'unauthorized') {
-
-        notices.push({
-            type: 'warning',
-            html:
-                '<strong>Fortbildungen können noch nicht geprüft werden.</strong> ' +
-                'Trello liefert die abgehakten Checklisten-Punkte nur mit deiner Erlaubnis ' +
-                '(einmalig, nur Lesezugriff). ' +
-                '<button type="button" class="secondary-button notice-button" data-action="authorize">' +
-                'Trello-Zugriff erlauben</button>'
-        });
-    }
-
-
-    if (state.checklistSource === 'no-key') {
-
-        notices.push({
-            type: 'warning',
-            html:
-                '<strong>Fortbildungen können nicht zuverlässig geprüft werden:</strong> ' +
-                'In <code>config.js</code> ist kein Trello API-Key eingetragen (<code>CT_TRELLO_APP_KEY</code>).'
-        });
-    }
-
-
-    if (state.checklistSource === 'error') {
-
-        notices.push({
-            type: 'warning',
-            html:
-                '<strong>Checklisten konnten nicht geladen werden:</strong> ' +
-                escapeHtml(state.checklistError || 'Unbekannter Fehler') +
-                ' <button type="button" class="secondary-button notice-button" data-action="authorize">' +
-                'Zugriff neu erlauben</button>'
-        });
-    }
-
-
-    if (
-        unreadable &&
-        state.checklistSource === 'rest'
-    ) {
-
-        notices.push({
-            type: 'warning',
-            html:
-                'Bei <strong>' + unreadable + '</strong> Karte(n) konnten die Checklisten-Punkte ' +
-                'nicht gelesen werden. Diese Karten stehen deshalb unter „Blockiert“.'
-        });
-    }
-
-
-    var unknown =
-        {};
-
-
-    state.result.items.forEach(function (item) {
-
-        if (!item.promotion) {
-            return;
-        }
-
-        item.promotion.unknownTags.forEach(function (tag) {
-            unknown[tag] = true;
-        });
-    });
-
-
-    var unknownList =
-        Object.keys(unknown);
-
-
-    var unconfigured =
-        {};
-
-
-    state.result.items.forEach(function (item) {
-
-        if (!item.promotion) {
-            return;
-        }
-
-        item.promotion.unconfiguredItems.forEach(function (name) {
-            unconfigured[name] = true;
-        });
-    });
-
-
-    var unconfiguredList =
-        Object.keys(unconfigured);
-
-
-    if (unconfiguredList.length) {
-
-        notices.push({
-            type: 'warning',
-            html:
-                'Neue Fortbildungen, die in den Beförderungskriterien noch nicht zugeordnet sind: ' +
-                unconfiguredList.map(function (name) {
-                    return '<strong>' + escapeHtml(name) + '</strong>';
-                }).join(', ') +
-                '. Sie werden vorerst über „(ab …)“ bzw. als Pflicht gewertet. ' +
-                'Unter CT Fields → Beförderungskriterien festlegen und speichern.'
-        });
-    }
-
-
-    if (unknownList.length) {
-
-        notices.push({
-            type: 'warning',
-            html:
-                'Unbekannte Rang-Angaben in Checklisten: ' +
-                unknownList.map(function (tag) {
-                    return '<strong>(ab ' + escapeHtml(tag) + ')</strong>';
-                }).join(', ') +
-                '. Diese Punkte zählen vorerst als Pflicht. ' +
-                'Kürzel unter CT Fields → Beförderungskriterien ergänzen oder den Checklisten-Punkt korrigieren.'
-        });
-    }
-
-
-    els.promoNotices.innerHTML =
-        notices.map(function (notice) {
-
-            return (
-                '<div class="promo-notice' +
-                (notice.type === 'info' ? ' info' : '') +
-                '">' +
-                notice.html +
-                '</div>'
-            );
-
-        }).join('');
+    return (
+        rank &&
+        ctSplitAbbr(rank.abbr)[0]
+    ) || rankLabel(rankId);
 }
 
 
-function renderPromotionRows(container, items, emptyText) {
+function isTestProblem(problem) {
 
-    container.innerHTML =
-        '';
-
-
-    if (!items.length) {
-
-        container.innerHTML =
-            '<div class="empty">' +
-            escapeHtml(
-                state.search
-                    ? 'Keine Treffer für die Suche.'
-                    : emptyText
-            ) +
-            '</div>';
-
-        return;
-    }
+    return /^test-/.test(problem.kind || '');
+}
 
 
-    items.forEach(function (item) {
+function dataProblems(item) {
 
-        var promotion =
-            item.promotion;
-
-
-        var sub =
-            '<span class="promo-step">' +
-            escapeHtml(promotion.fromLabel) +
-            ' → ' +
-            escapeHtml(promotion.toLabel) +
-            '</span>';
-
-
-        if (item.values.promotion) {
-
-            sub +=
-                ' · Letzte Beförderung: ' +
-                escapeHtml(formatDate(item.values.promotion));
-        }
-
-
-        if (item.ctId) {
-
-            sub +=
-                ' · ID ' +
-                escapeHtml(item.ctId);
-        }
-
-
-        var missingHtml =
-            promotion.missingTrainings.length
-
-                ? '<div class="promo-missing">Offen: ' +
-                    promotion.missingTrainings.map(escapeHtml).join(', ') +
-                    '</div>'
-
-                : '';
-
-
-        var tags =
-            [];
-
-
-        if (promotion.status === 'ready') {
-
-            tags.push(
-                '<span class="badge badge-green">' +
-                (
-                    promotion.earliest
-                        ? 'möglich seit ' + escapeHtml(formatDate(promotion.earliest))
-                        : 'möglich'
-                ) +
-                '</span>'
-            );
-        }
-
-
-        if (promotion.status === 'waiting') {
-
-            tags.push(
-                '<span class="badge badge-yellow">ab ' +
-                escapeHtml(formatDate(promotion.earliest)) +
-                ' (' +
-                escapeHtml(promotion.reasons[0].text) +
-                ')</span>'
-            );
-        }
-
-
-        if (promotion.status === 'blocked') {
-
-            promotion.reasons.forEach(function (reason) {
-
-                var text =
-                    reason.text;
-
-
-                if (reason.type === 'strike') {
-                    text = 'Strike: ' + text;
-                }
-
-
-                if (
-                    reason.type === 'wait' &&
-                    promotion.earliest
-                ) {
-                    text = 'ab ' + formatDate(promotion.earliest);
-                }
-
-
-                tags.push(
-                    '<span class="issue ' +
-                    (PROMO_REASON_CLASS[reason.type] || 'issue-muted') +
-                    '">' +
-                    escapeHtml(text) +
-                    '</span>'
-                );
-            });
-        }
-
-
-        var row =
-            document.createElement('div');
-
-        row.className =
-            'promo-row';
-
-
-        row.innerHTML =
-            '<div>' +
-                '<div class="card-name">' + escapeHtml(item.card.name) + '</div>' +
-                '<div class="subtext">' + sub + '</div>' +
-                missingHtml +
-            '</div>' +
-            '<div class="issue-tags">' + tags.join('') + '</div>';
-
-
-        row.addEventListener('click', function () {
-            openCard(item.card);
-        });
-
-
-        container.appendChild(row);
+    return item.problems.filter(function (problem) {
+        return !isTestProblem(problem);
     });
 }
 
 
 // ======================================================
-// CHECKLISTEN LADEN
+// TRELLO-REST: CHECKLISTEN + LISTENLIMITS
 // ======================================================
 
 /*
- * t.cards() liefert Checklisten oft OHNE die einzelnen Punkte
- * (laut Trello-Doku nicht garantiert). Daher:
- *
- * 1. Mit Token: alle Checklisten des Boards in EINEM
- *    REST-Aufruf holen und auf die Karten verteilen.
- *
- * 2. Ohne Token: Daten aus t.cards() nur verwenden, wenn die
- *    Anzahl der Punkte zum Checklisten-Zähler der Karte passt.
- *    Sonst gilt die Checkliste als "nicht lesbar" – niemals
- *    fälschlich als erfüllt.
+ * state.rest:
+ *   'ok'            Daten über REST geladen
+ *   'unauthorized'  Nutzer hat noch nicht erlaubt
+ *   'no-key'        kein API-Key in config.js
+ *   'error'         Abruf fehlgeschlagen
  */
 
-function promoNeedsChecklists() {
+function loadRestData(cards) {
 
-    return !!(
-        state.promo &&
-        state.promo.ranks.some(function (rank) {
-            return rank.on && rank.training;
-        })
-    );
-}
+    state.rest =
+        'ok';
 
-
-function markUnverifiedChecklists(cards) {
-
-    cards.forEach(function (card) {
-
-        var lists =
-            card.checklists || [];
-
-
-        var loaded =
-            lists.reduce(function (sum, list) {
-
-                return sum + (
-                    Array.isArray(list.checkItems)
-                        ? list.checkItems.length
-                        : 0
-                );
-
-            }, 0);
-
-
-        var expected =
-            card.badges &&
-            typeof card.badges.checkItems === 'number'
-
-                ? card.badges.checkItems
-
-                : null;
-
-
-        if (
-            expected === null ||
-            expected !== loaded
-        ) {
-
-            lists.forEach(function (list) {
-                list.checkItems = undefined;
-            });
-        }
-    });
-}
-
-
-function loadChecklists(cards) {
-
-    state.checklistError =
+    state.restError =
         '';
 
+    state.limits =
+        null;
 
-    if (!promoNeedsChecklists()) {
 
-        state.checklistSource =
-            'skip';
-
-        return Promise.resolve();
-    }
+    var needsChecklists =
+        promoNeedsChecklists();
 
 
     if (!window.CT_TRELLO_APP_KEY) {
 
-        state.checklistSource =
+        state.rest =
             'no-key';
 
-        markUnverifiedChecklists(cards);
+        if (needsChecklists) {
+            markUnverifiedChecklists(cards);
+        }
 
         return Promise.resolve();
     }
@@ -4869,49 +2657,65 @@ function loadChecklists(cards) {
 
         if (!token) {
 
-            state.checklistSource =
+            state.rest =
                 'unauthorized';
 
-            markUnverifiedChecklists(cards);
+            if (needsChecklists) {
+                markUnverifiedChecklists(cards);
+            }
 
             return;
         }
 
 
-        return ctRestFetchBoardChecklists(t, token)
+        return Promise.all([
 
-        .then(function (checklists) {
+            needsChecklists
+                ? ctRestFetchBoardChecklists(t, token)
+                : null,
 
-            var byCard =
+            ctRestFetchBoardLists(t, token)
+
+        ])
+
+        .then(function (values) {
+
+            if (values[0]) {
+
+                var byCard =
+                    {};
+
+                values[0].forEach(function (list) {
+
+                    if (!byCard[list.idCard]) {
+                        byCard[list.idCard] = [];
+                    }
+
+                    byCard[list.idCard].push({
+                        id: list.id,
+                        name: list.name,
+                        checkItems: Array.isArray(list.checkItems)
+                            ? list.checkItems
+                            : []
+                    });
+                });
+
+                cards.forEach(function (card) {
+                    card.checklists = byCard[card.id] || [];
+                });
+            }
+
+
+            state.limits =
                 {};
 
+            (values[1] || []).forEach(function (list) {
 
-            (checklists || []).forEach(function (list) {
-
-                if (!byCard[list.idCard]) {
-                    byCard[list.idCard] = [];
-                }
-
-
-                byCard[list.idCard].push({
-                    id: list.id,
-                    name: list.name,
-                    checkItems: Array.isArray(list.checkItems)
-                        ? list.checkItems
-                        : []
-                });
+                state.limits[list.id] =
+                    typeof list.softLimit === 'number' && list.softLimit > 0
+                        ? list.softLimit
+                        : null;
             });
-
-
-            cards.forEach(function (card) {
-
-                card.checklists =
-                    byCard[card.id] || [];
-            });
-
-
-            state.checklistSource =
-                'rest';
 
         }, function (error) {
 
@@ -4920,220 +2724,1610 @@ function loadChecklists(cards) {
                 error.status === 403
             ) {
 
-                /*
-                 * Token abgelaufen / widerrufen /
-                 * kein Zugriff auf dieses Board.
-                 */
-
                 return ctRestClearToken(t).then(function () {
 
-                    state.checklistSource =
+                    state.rest =
                         'unauthorized';
 
-                    markUnverifiedChecklists(cards);
+                    if (needsChecklists) {
+                        markUnverifiedChecklists(cards);
+                    }
                 });
             }
 
-
             throw error;
         });
-
     })
 
     .catch(function (error) {
 
         console.error(
-            'CT Dashboard Checklist Error:',
+            'CT Dashboard REST Error:',
             error
         );
 
-
-        state.checklistSource =
+        state.rest =
             'error';
 
-        state.checklistError =
+        state.restError =
             error.message || String(error);
 
-
-        markUnverifiedChecklists(cards);
+        if (needsChecklists) {
+            markUnverifiedChecklists(cards);
+        }
     });
 }
 
 
 // ======================================================
-// AUTORISIEREN
+// RANGLEITER + BELEGUNG
 // ======================================================
 
 /*
- * Muss aus einem Klick kommen, sonst blockiert
- * der Browser das Trello-Popup.
+ * Eine Stufe pro Rang (ohne High General), verknüpft mit
+ * der passenden Spalte. Belegung = offene Karten in der
+ * Spalte (wie Trello sie im Spaltenkopf zählt),
+ * Limit = Listenlimit der Spalte.
+ *
+ * Danach: Wer bereit ist, aber in einen vollen Rang
+ * befördert würde, bekommt den Status "full".
  */
 
-els.promoNotices.addEventListener(
-    'click',
-    function (event) {
+function buildLadder(result, cards, lists) {
 
-        var button =
-            event.target.closest(
-                '[data-action="authorize"]'
-            );
+    var rankField =
+        getField(state.schema, 'rank');
+
+    var options =
+        rankField
+            ? (rankField.options || []).filter(function (option) {
+                return option.id !== 'high-general';
+            })
+            : [];
 
 
-        if (!button) {
+    var counts =
+        {};
+
+    cards.forEach(function (card) {
+        counts[card.idList] = (counts[card.idList] || 0) + 1;
+    });
+
+
+    var rungs =
+        options.map(function (option) {
+
+            var wanted =
+                option.id === 'private-first-class'
+                    ? 'interessenten'
+                    : String(option.label || '').trim().toLowerCase();
+
+
+            var list =
+                lists.find(function (item) {
+                    return normalizeListName(item.name) === wanted;
+                });
+
+
+            return {
+                rankId: option.id,
+                label: option.id === 'private-first-class'
+                    ? 'Interessenten'
+                    : option.label,
+                color: getCtColorHex(option.color),
+                listId: list ? list.id : null,
+                listNormalized: wanted,
+                count: list ? (counts[list.id] || 0) : 0,
+                limit: list && state.limits
+                    ? state.limits[list.id]
+                    : null,
+                ready: [],
+                full: [],
+                waiting: []
+            };
+        });
+
+
+    var byRank =
+        {};
+
+    rungs.forEach(function (rung) {
+        byRank[rung.rankId] = rung;
+    });
+
+
+    // ---------- Kapazität anwenden ----------
+
+    result.items.forEach(function (item) {
+
+        var promotion =
+            item.promotion;
+
+        if (!promotion) {
             return;
         }
 
 
-        if (!window.CT_TRELLO_APP_KEY) {
+        var target =
+            byRank[promotion.toId];
+
+        if (!target) {
             return;
         }
 
 
-        button.disabled =
-            true;
-
-        button.textContent =
-            'Warte auf Trello…';
+        var isFull =
+            target.limit != null &&
+            target.count >= target.limit;
 
 
-        ctRestAuthorize(t)
+        if (
+            isFull &&
+            (promotion.status === 'ready' || promotion.status === 'waiting')
+        ) {
 
-        .then(function () {
-
-            return loadDashboard({
-                silent: true
+            promotion.reasons.push({
+                type: 'full',
+                text: target.label + ' voll (' + target.count + '/' + target.limit + ')'
             });
 
-        })
 
-        .catch(function (error) {
-
-            console.error(
-                'CT Dashboard Authorize Error:',
-                error
-            );
+            if (promotion.status === 'ready') {
+                promotion.status = 'full';
+            }
+        }
 
 
-            button.disabled =
-                false;
+        if (promotion.status === 'ready') target.ready.push(item);
+        if (promotion.status === 'full') target.full.push(item);
+        if (promotion.status === 'waiting') target.waiting.push(item);
+    });
 
-            button.textContent =
-                'Abgebrochen – erneut versuchen';
-        });
-    }
-);
+
+    // höchster Rang oben
+    return rungs.reverse();
+}
 
 
 // ======================================================
-// BEFÖRDERUNG: DISCORD-TEXT
+// FILTER
+// ======================================================
+
+var FILTERS = [
+    { id: 'all', label: 'Alle' },
+    { id: 'ready', label: 'Beförderung möglich' },
+    { id: 'full', label: 'Rang voll' },
+    { id: 'waiting', label: 'Bald möglich' },
+    { id: 'blocked', label: 'Blockiert' },
+    { id: 'test', label: 'Testzeit' },
+    { id: 'issues', label: 'Datenfehler' }
+];
+
+
+function matchesSearch(item) {
+
+    var query =
+        state.search.trim().toLowerCase();
+
+    if (!query) {
+        return true;
+    }
+
+    return (
+        String(item.card.name || '').toLowerCase().indexOf(query) !== -1 ||
+        String(item.ctId || '').toLowerCase().indexOf(query) !== -1
+    );
+}
+
+
+function matchesFilter(item, filter) {
+
+    var status =
+        item.promotion
+            ? item.promotion.status
+            : null;
+
+    switch (filter) {
+        case 'ready': return status === 'ready';
+        case 'full': return status === 'full';
+        case 'waiting': return status === 'waiting';
+        case 'blocked': return status === 'blocked';
+        case 'test': return !!item.testStatus;
+        case 'issues': return dataProblems(item).length > 0;
+        default: return true;
+    }
+}
+
+
+function setFilter(filter, scroll) {
+
+    state.filter =
+        filter;
+
+    render();
+
+    if (scroll) {
+
+        document.getElementById('rosterTitle').scrollIntoView({
+            block: 'start'
+        });
+    }
+}
+
+
+// ======================================================
+// RENDER: GESAMT
+// ======================================================
+
+function render() {
+
+    if (!state.result) {
+        return;
+    }
+
+    renderSummary();
+    renderNotices();
+    renderFacts();
+    renderLadder();
+    renderUnits();
+    renderQueue();
+    renderRosterFilters();
+    renderRoster();
+}
+
+
+function renderSummary() {
+
+    var interessenten =
+        state.ladder.find(function (rung) {
+            return rung.rankId === 'private-first-class';
+        });
+
+    var count =
+        interessenten
+            ? interessenten.count
+            : 0;
+
+    els.summary.textContent =
+        plural(state.result.memberCount, 'Mitglied', 'Mitglieder') +
+        ' und ' +
+        plural(count, 'Interessent', 'Interessenten');
+}
+
+
+// ======================================================
+// RENDER: HINWEISE
+// ======================================================
+
+function renderNotices() {
+
+    var notices =
+        [];
+
+    var needsChecklists =
+        promoNeedsChecklists();
+
+
+    if (state.rest === 'unauthorized') {
+
+        notices.push({
+            kind: 'warn',
+            text:
+                '<strong>Fortbildungen und Listenlimits fehlen noch.</strong> ' +
+                'Trello gibt abgehakte Checklisten-Punkte und die Belegung der Spalten nur mit deiner Erlaubnis heraus (einmalig, nur lesen).' +
+                (needsChecklists ? ' Bis dahin gilt jede Fortbildung als nicht geprüft.' : ''),
+            action: 'Trello-Zugriff erlauben'
+        });
+    }
+
+
+    if (state.rest === 'no-key') {
+
+        notices.push({
+            kind: 'warn',
+            text:
+                '<strong>Kein Trello API-Key eingetragen.</strong> ' +
+                'Ohne <code>CT_TRELLO_APP_KEY</code> in config.js können Fortbildungen und Listenlimits nicht gelesen werden.'
+        });
+    }
+
+
+    if (state.rest === 'error') {
+
+        notices.push({
+            kind: 'error',
+            text:
+                '<strong>Trello-Daten konnten nicht geladen werden:</strong> ' +
+                h(state.restError || 'Unbekannter Fehler'),
+            action: 'Zugriff neu erlauben'
+        });
+    }
+
+
+    if (state.promo && state.promo.isDefault) {
+
+        notices.push({
+            kind: 'info',
+            text:
+                'Es gelten die Standard-Kriterien (7 Tage Wartezeit, kein Strike, Fortbildungen). ' +
+                'Anpassen unter CT Fields im Tab Beförderungskriterien.'
+        });
+    }
+
+
+    var unknown = {};
+    var unconfigured = {};
+    var unreadable = 0;
+
+    state.result.items.forEach(function (item) {
+
+        if (!item.promotion) {
+            return;
+        }
+
+        item.promotion.unknownTags.forEach(function (name) {
+            unknown[name] = true;
+        });
+
+        item.promotion.unconfiguredItems.forEach(function (name) {
+            unconfigured[name] = true;
+        });
+
+        if (item.promotion.checklistUnreadable) {
+            unreadable++;
+        }
+    });
+
+
+    if (Object.keys(unconfigured).length) {
+
+        notices.push({
+            kind: 'warn',
+            text:
+                'Neue Fortbildungen ohne Zuordnung: ' +
+                Object.keys(unconfigured).map(function (name) {
+                    return '<strong>' + h(name) + '</strong>';
+                }).join(', ') +
+                '. Sie zählen vorerst nach der „(ab …)“-Regel. Zuordnen unter CT Fields im Tab Beförderungskriterien.'
+        });
+    }
+
+
+    if (Object.keys(unknown).length) {
+
+        notices.push({
+            kind: 'warn',
+            text:
+                'Unbekannte Rang-Kürzel in Checklisten: ' +
+                Object.keys(unknown).map(function (name) {
+                    return '<strong>(ab ' + h(name) + ')</strong>';
+                }).join(', ') +
+                '. Diese Punkte zählen vorerst als Pflicht.'
+        });
+    }
+
+
+    if (unreadable && state.rest === 'ok') {
+
+        notices.push({
+            kind: 'warn',
+            text:
+                'Bei ' + plural(unreadable, 'Karte', 'Karten') +
+                ' konnten die Checklisten-Punkte nicht gelesen werden. Sie gelten als blockiert.'
+        });
+    }
+
+
+    els.notices.innerHTML =
+        notices.map(function (notice) {
+
+            return (
+                '<div class="notice ' + notice.kind + '">' +
+                    '<p>' + notice.text + '</p>' +
+                    (
+                        notice.action
+                            ? '<button class="btn btn-small" type="button" data-action="authorize">' +
+                                h(notice.action) + '</button>'
+                            : ''
+                    ) +
+                '</div>'
+            );
+
+        }).join('');
+}
+
+
+els.notices.addEventListener('click', function (event) {
+
+    var button =
+        event.target.closest('[data-action="authorize"]');
+
+    if (!button || !window.CT_TRELLO_APP_KEY) {
+        return;
+    }
+
+
+    button.disabled = true;
+    button.textContent = 'Warte auf Trello…';
+
+
+    // Muss direkt aus dem Klick kommen, sonst blockiert der Browser das Popup
+    ctRestAuthorize(t)
+
+    .then(function () {
+        return load({ silent: true });
+    })
+
+    .catch(function (error) {
+
+        console.error(
+            'CT Dashboard Authorize Error:',
+            error
+        );
+
+        button.disabled = false;
+        button.textContent = 'Abgebrochen. Erneut versuchen';
+    });
+});
+
+
+// ======================================================
+// RENDER: KENNZAHLEN
+// ======================================================
+
+function renderFacts() {
+
+    var items =
+        state.result.items;
+
+
+    function count(filter) {
+
+        return items.filter(function (item) {
+            return matchesFilter(item, filter);
+        }).length;
+    }
+
+
+    var expired =
+        items.filter(function (item) {
+            return item.testStatus && item.testStatus.id === 'expired';
+        }).length;
+
+
+    var facts = [
+        { filter: 'all', kind: 'info', value: state.result.memberCount, label: 'Mitglieder', always: true },
+        { filter: 'ready', kind: 'ready', value: count('ready'), label: 'Beförderung möglich' },
+        { filter: 'full', kind: 'full', value: count('full'), label: 'bereit, Rang voll' },
+        { filter: 'waiting', kind: 'wait', value: count('waiting'), label: 'bald möglich' },
+        { filter: 'test', kind: expired ? 'block' : 'wait', value: count('test'),
+            label: expired ? 'Testzeiten, ' + expired + ' abgelaufen' : (count('test') === 1 ? 'Testzeit läuft' : 'Testzeiten laufen') },
+        { filter: 'issues', kind: 'block', value: count('issues'), label: 'mit Datenfehlern' }
+    ];
+
+
+    els.facts.innerHTML =
+        facts
+            .filter(function (fact) {
+                return fact.always || fact.value > 0;
+            })
+            .map(function (fact) {
+
+                return (
+                    '<button type="button" class="fact ' + fact.kind + '" data-filter="' + fact.filter + '"' +
+                    ' aria-pressed="' + (state.filter === fact.filter && !state.rankFilter ? 'true' : 'false') + '">' +
+                        '<strong>' + fact.value + '</strong>' +
+                        '<span>' + h(fact.label) + '</span>' +
+                    '</button>'
+                );
+
+            }).join('');
+}
+
+
+els.facts.addEventListener('click', function (event) {
+
+    var button =
+        event.target.closest('[data-filter]');
+
+    if (!button) {
+        return;
+    }
+
+    state.rankFilter = null;
+
+    setFilter(button.getAttribute('data-filter'), true);
+});
+
+
+// ======================================================
+// RENDER: RANGLEITER
+// ======================================================
+
+var PIP_LIMIT = 12;
+
+
+function renderLadder() {
+
+    els.ladder.innerHTML =
+        state.ladder.map(function (rung) {
+
+            var limit = rung.limit;
+            var count = rung.count;
+
+            var over = limit != null && count > limit;
+            var full = limit != null && count >= limit;
+
+
+            // ---------- Belegung ----------
+
+            var capacity = '';
+
+            if (limit != null && limit <= PIP_LIMIT) {
+
+                var pips = [];
+
+                for (var i = 0; i < Math.max(limit, count); i++) {
+
+                    pips.push(
+                        '<span class="pip' +
+                        (i >= count ? ' empty' : '') +
+                        (i >= limit ? ' over' : '') +
+                        '"></span>'
+                    );
+                }
+
+                capacity = '<span class="pips" aria-hidden="true">' + pips.join('') + '</span>';
+
+            } else if (limit != null) {
+
+                capacity =
+                    '<span class="meter" aria-hidden="true"><span style="width:' +
+                    Math.min(100, Math.round(count / limit * 100)) +
+                    '%"></span></span>';
+            }
+
+
+            var countText =
+                limit != null
+                    ? count + '/' + limit
+                    : String(count);
+
+
+            // ---------- Anwärter auf diese Stufe ----------
+
+            var tags = [];
+
+            if (rung.ready.length) {
+                tags.push(tag(plural(rung.ready.length, 'Anwärter', 'Anwärter') + ' bereit', 'ready'));
+            }
+
+            if (rung.full.length) {
+                tags.push(tag(plural(rung.full.length, 'Anwärter', 'Anwärter') + ' ohne Platz', 'full'));
+            }
+
+            if (rung.waiting.length) {
+                tags.push(tag(rung.waiting.length + ' bald', 'wait'));
+            }
+
+            if (over) {
+                tags.push(tag((count - limit) + ' über Limit', 'block'));
+            } else if (full && limit != null && rung.rankId !== 'private-first-class') {
+                tags.push(tag('voll', 'full'));
+            } else if (limit != null && rung.ready.length > limit - count) {
+                tags.push(tag(plural(limit - count, 'Platz', 'Plätze') + ' frei', 'info'));
+            }
+
+
+            var label =
+                rung.label + ': ' + countText +
+                (limit != null ? ' belegt' : ' Karten');
+
+
+            return (
+                '<li class="rung">' +
+                    '<button type="button" class="rung-btn" data-rank="' + h(rung.rankId) + '"' +
+                    ' style="--rank-color:' + h(rung.color) + '"' +
+                    ' aria-pressed="' + (state.rankFilter === rung.rankId ? 'true' : 'false') + '"' +
+                    ' aria-label="' + h(label) + '">' +
+                        '<span class="rung-dot"></span>' +
+                        '<span class="rung-name">' + h(rung.label) + '</span>' +
+                        '<span class="rung-count' + (over ? ' is-over' : full ? ' is-full' : '') + '">' + countText + '</span>' +
+                        capacity +
+                        '<span class="rung-tags">' + tags.join('') + '</span>' +
+                    '</button>' +
+                '</li>'
+            );
+
+        }).join('');
+}
+
+
+els.ladder.addEventListener('click', function (event) {
+
+    var button =
+        event.target.closest('[data-rank]');
+
+    if (!button) {
+        return;
+    }
+
+    var rank =
+        button.getAttribute('data-rank');
+
+    state.rankFilter =
+        state.rankFilter === rank
+            ? null
+            : rank;
+
+    state.filter = 'all';
+
+    render();
+});
+
+
+// ======================================================
+// RENDER: UNTEREINHEITEN
+// ======================================================
+
+function renderUnits() {
+
+    var units =
+        (state.result.units || []).filter(function (unit) {
+            return unit.count > 0;
+        });
+
+    if (!units.length) {
+
+        els.units.hidden = true;
+
+        return;
+    }
+
+
+    els.units.hidden = false;
+
+
+    var max =
+        Math.max.apply(null, units.map(function (unit) {
+            return unit.count;
+        }));
+
+
+    els.units.innerHTML =
+        '<h3>Untereinheiten</h3>' +
+        units.map(function (unit) {
+
+            return (
+                '<div class="unit-row" style="--rank-color:' + h(getCtColorHex(unit.color)) + '">' +
+                    '<span>' + h(unit.label) + '</span>' +
+                    '<span class="meter"><span style="width:' + Math.round(unit.count / max * 100) + '%"></span></span>' +
+                    '<b>' + unit.count + '</b>' +
+                '</div>'
+            );
+
+        }).join('');
+}
+
+
+// ======================================================
+// RENDER: ZU ERLEDIGEN
+// ======================================================
+
+var GROUP_LIMIT = 6;
+
+
+function promotionStep(promotion) {
+
+    return (
+        '<span class="step">' + h(promotion.fromLabel) +
+        '<span class="arrow" aria-label="zu">→</span>' + h(promotion.toLabel) + '</span>'
+    );
+}
+
+
+function entry(item, what, tags, detail) {
+
+    return (
+        '<div class="entry" role="button" tabindex="0" data-card="' + h(item.card.id) + '">' +
+            '<span class="entry-name">' + h(item.card.name) +
+                (item.ctId ? '<span class="entry-id">' + h(item.ctId) + '</span>' : '') +
+            '</span>' +
+            '<span class="entry-what">' + what +
+                (detail ? '<span class="entry-detail">' + detail + '</span>' : '') +
+            '</span>' +
+            '<span class="entry-tags">' + tags.join('') + '</span>' +
+        '</div>'
+    );
+}
+
+
+function testText(item) {
+
+    var status = item.testStatus;
+    var days = Math.abs(status.days);
+
+    if (status.id === 'expired') {
+        return 'seit ' + plural(days, 'Tag', 'Tagen') + ' abgelaufen';
+    }
+
+    if (days === 0) {
+        return 'endet heute';
+    }
+
+    return 'endet in ' + plural(days, 'Tag', 'Tagen');
+}
+
+
+function renderQueue() {
+
+    var items =
+        state.result.items.filter(matchesSearch);
+
+
+    function byStatus(status) {
+
+        return items.filter(function (item) {
+            return item.promotion && item.promotion.status === status;
+        });
+    }
+
+
+    var groups = [];
+
+
+    // ---------- Beförderung möglich ----------
+
+    groups.push({
+        id: 'ready',
+        kind: 'ready',
+        title: 'Beförderung möglich',
+        copy: true,
+        items: byStatus('ready').sort(sortByRankDesc),
+        row: function (item) {
+
+            var promotion = item.promotion;
+
+            return entry(
+                item,
+                promotionStep(promotion),
+                [tag(promotion.earliest ? 'seit ' + shortDate(promotion.earliest) : 'jetzt', 'ready')]
+            );
+        }
+    });
+
+
+    // ---------- Bereit, Rang voll ----------
+
+    groups.push({
+        id: 'full',
+        kind: 'full',
+        title: 'Bereit, aber Zielrang voll',
+        items: byStatus('full').sort(sortByRankDesc),
+        row: function (item) {
+
+            var promotion = item.promotion;
+
+            var full = promotion.reasons.find(function (reason) {
+                return reason.type === 'full';
+            });
+
+            return entry(
+                item,
+                promotionStep(promotion),
+                [tag(full ? full.text : 'Rang voll', 'full')]
+            );
+        }
+    });
+
+
+    // ---------- Testzeit abgelaufen / endet bald ----------
+
+    var tests =
+        items.filter(function (item) {
+            return item.testStatus && item.testStatus.id !== 'running';
+        }).sort(function (a, b) {
+            return a.testStatus.days - b.testStatus.days;
+        });
+
+    groups.push({
+        id: 'test',
+        kind: 'block',
+        title: 'Testzeit abgelaufen oder endet bald',
+        items: tests,
+        row: function (item) {
+
+            return entry(
+                item,
+                h(rankLabel(item.rankId) || item.list.name) + ', Testzeit bis ' + h(formatDate(item.values.testUntil)),
+                [tag(testText(item), item.testStatus.id === 'expired' ? 'block' : 'wait')]
+            );
+        }
+    });
+
+
+    // ---------- Bald möglich ----------
+
+    groups.push({
+        id: 'waiting',
+        kind: 'wait',
+        title: 'Bald beförderbar',
+        copy: false,
+        items: byStatus('waiting').sort(function (a, b) {
+            return a.promotion.earliest.localeCompare(b.promotion.earliest);
+        }),
+        row: function (item) {
+
+            var promotion = item.promotion;
+
+            var tags = [tag('ab ' + shortDate(promotion.earliest), 'wait')];
+
+            promotion.reasons.forEach(function (reason) {
+
+                if (reason.type === 'test') tags.push(tag(reason.text, 'info'));
+                if (reason.type === 'full') tags.push(tag(reason.text, 'full'));
+            });
+
+            return entry(item, promotionStep(promotion), tags);
+        }
+    });
+
+
+    // ---------- Datenfehler ----------
+
+    groups.push({
+        id: 'issues',
+        kind: 'info',
+        title: 'Daten prüfen',
+        copyIssues: true,
+        items: items.filter(function (item) {
+            return dataProblems(item).length > 0;
+        }).sort(function (a, b) {
+            return getItemPriority(b) - getItemPriority(a);
+        }),
+        row: function (item) {
+
+            var problems = dataProblems(item);
+
+            return entry(
+                item,
+                h(rankLabel(item.rankId) || item.list.name),
+                problems.slice(0, 3).map(function (problem) {
+                    return tag(problem.text, problem.severity === 'error' ? 'block' : problem.severity === 'warning' ? 'wait' : '');
+                }).concat(problems.length > 3 ? [tag('+' + (problems.length - 3))] : [])
+            );
+        }
+    });
+
+
+    var visible =
+        groups.filter(function (group) {
+            return group.items.length > 0;
+        });
+
+
+    var blocked =
+        byStatus('blocked').length;
+
+
+    var open =
+        visible.reduce(function (sum, group) {
+            return sum + group.items.length;
+        }, 0);
+
+
+    els.queueSummary.textContent =
+        open
+            ? plural(open, 'Eintrag', 'Einträge') + (state.search ? ' passend zur Suche' : '')
+            : '';
+
+
+    if (!visible.length) {
+
+        els.queue.innerHTML =
+            '<div class="queue-empty">' +
+            (state.search
+                ? 'Keine offenen Punkte zu „' + h(state.search) + '“.'
+                : 'Nichts offen. Keine Beförderung fällig, keine Testzeit läuft ab, alle Daten sind vollständig.') +
+            '</div>';
+
+    } else {
+
+        els.queue.innerHTML =
+            visible.map(function (group) {
+
+                var expanded = !!state.expanded[group.id];
+
+                var shown =
+                    expanded
+                        ? group.items
+                        : group.items.slice(0, GROUP_LIMIT);
+
+                var rest =
+                    group.items.length - shown.length;
+
+                return (
+                    '<div class="queue-group ' + group.kind + '">' +
+                        '<div class="group-head">' +
+                            '<h3>' + h(group.title) + ' <span class="count">' + group.items.length + '</span></h3>' +
+                            (group.copy ? '<button type="button" class="btn btn-small" data-copy="promotions">Für Discord kopieren</button>' : '') +
+                            (group.copyIssues ? '<button type="button" class="btn btn-small" data-copy="issues">Für Discord kopieren</button>' : '') +
+                        '</div>' +
+                        shown.map(group.row).join('') +
+                        (rest > 0
+                            ? '<button type="button" class="more" data-expand="' + group.id + '">Alle ' + group.items.length + ' anzeigen</button>'
+                            : expanded && group.items.length > GROUP_LIMIT
+                                ? '<button type="button" class="more" data-expand="' + group.id + '">Weniger anzeigen</button>'
+                                : '') +
+                    '</div>'
+                );
+
+            }).join('');
+    }
+
+
+    if (blocked) {
+
+        els.queue.innerHTML +=
+            '<div class="queue-foot">' +
+                plural(blocked, 'Anwärter ist', 'Anwärter sind') + ' blockiert, etwa durch Strike oder offene Fortbildungen. ' +
+                '<button type="button" class="more" data-filter="blocked">Gründe in der Personalliste ansehen</button>' +
+            '</div>';
+    }
+}
+
+
+els.queue.addEventListener('click', function (event) {
+
+    var expand =
+        event.target.closest('[data-expand]');
+
+    if (expand) {
+
+        var id = expand.getAttribute('data-expand');
+
+        state.expanded[id] = !state.expanded[id];
+
+        renderQueue();
+
+        return;
+    }
+
+
+    var filter =
+        event.target.closest('[data-filter]');
+
+    if (filter) {
+
+        state.rankFilter = null;
+
+        setFilter(filter.getAttribute('data-filter'), true);
+
+        return;
+    }
+
+
+    var copy =
+        event.target.closest('[data-copy]');
+
+    if (copy) {
+
+        var text =
+            copy.getAttribute('data-copy') === 'issues'
+                ? buildDiscordIssueText(
+                    state.result.issues.filter(function (item) {
+                        return dataProblems(item).length > 0 && matchesSearch(item);
+                    })
+                )
+                : buildPromotionText();
+
+        copyText(text)
+            .then(function () { flash(copy, 'Kopiert'); })
+            .catch(function () { flash(copy, 'Kopieren fehlgeschlagen'); });
+
+        return;
+    }
+
+
+    var card =
+        event.target.closest('[data-card]');
+
+    if (card) {
+        openCardById(card.getAttribute('data-card'));
+    }
+});
+
+
+els.queue.addEventListener('keydown', function (event) {
+
+    if (event.key !== 'Enter' && event.key !== ' ') {
+        return;
+    }
+
+    var card =
+        event.target.closest('.entry[data-card]');
+
+    if (card) {
+
+        event.preventDefault();
+
+        openCardById(card.getAttribute('data-card'));
+    }
+});
+
+
+function flash(button, text) {
+
+    var original =
+        button.textContent;
+
+    button.textContent = text;
+
+    setTimeout(function () {
+        button.textContent = original;
+    }, 1600);
+}
+
+
+function openCardById(cardId) {
+
+    var item =
+        state.result.items.find(function (entry) {
+            return entry.card.id === cardId;
+        });
+
+    if (item) {
+        openCard(item.card);
+    }
+}
+
+
+function rankIndexOf(item) {
+
+    var field =
+        getField(state.schema, 'rank');
+
+    return field
+        ? (field.options || []).findIndex(function (option) {
+            return option.id === item.rankId;
+        })
+        : -1;
+}
+
+
+function sortByRankDesc(a, b) {
+
+    return (
+        rankIndexOf(b) - rankIndexOf(a) ||
+        String(a.card.name).localeCompare(String(b.card.name), 'de')
+    );
+}
+
+
+// ======================================================
+// DISCORD-TEXT: BEFÖRDERUNGEN
 // ======================================================
 
 function buildPromotionText() {
 
-    var groups =
-        getPromotionGroups();
+    var items =
+        state.result.items.filter(function (item) {
+            return item.promotion && matchesSearch(item);
+        });
 
 
-    var lines =
-        [];
+    function group(status) {
+
+        return items.filter(function (item) {
+            return item.promotion.status === status;
+        }).sort(sortByRankDesc);
+    }
 
 
-    if (groups.ready.length) {
+    function step(item) {
+        return abbr(item.promotion.fromId) + ' → ' + abbr(item.promotion.toId);
+    }
 
-        lines.push('**Beförderung möglich (' + groups.ready.length + ')**');
 
-        groups.ready.forEach(function (item) {
+    var lines = [];
 
-            lines.push(
-                '• ' + item.card.name + ' – ' +
-                item.promotion.fromLabel + ' → ' + item.promotion.toLabel
-            );
+    var ready = group('ready');
+    var full = group('full');
+    var waiting = group('waiting').sort(function (a, b) {
+        return a.promotion.earliest.localeCompare(b.promotion.earliest);
+    });
+
+
+    if (ready.length) {
+
+        lines.push('**Beförderung möglich (' + ready.length + ')**');
+
+        ready.forEach(function (item) {
+            lines.push('• ' + item.card.name + ' – ' + step(item));
         });
     }
 
 
-    if (groups.waiting.length) {
+    if (full.length) {
 
-        if (lines.length) {
-            lines.push('');
-        }
+        if (lines.length) lines.push('');
 
-        lines.push('**Demnächst möglich (' + groups.waiting.length + ')**');
+        lines.push('**Bereit, aber Zielrang voll (' + full.length + ')**');
 
-        groups.waiting.forEach(function (item) {
+        full.forEach(function (item) {
 
-            lines.push(
-                '• ' + item.card.name + ' – ' +
-                item.promotion.fromLabel + ' → ' + item.promotion.toLabel +
-                ' (ab ' + formatDate(item.promotion.earliest) + ')'
-            );
+            var reason = item.promotion.reasons.find(function (r) {
+                return r.type === 'full';
+            });
+
+            lines.push('• ' + item.card.name + ' – ' + step(item) + (reason ? ' (' + reason.text + ')' : ''));
         });
     }
 
 
-    return lines.join('\n');
+    if (waiting.length) {
+
+        if (lines.length) lines.push('');
+
+        lines.push('**Demnächst möglich (' + waiting.length + ')**');
+
+        waiting.forEach(function (item) {
+            lines.push('• ' + item.card.name + ' – ' + step(item) + ' (ab ' + shortDate(item.promotion.earliest) + ')');
+        });
+    }
+
+
+    return lines.join('\n') || 'Aktuell ist keine Beförderung möglich.';
 }
 
 
-els.copyPromoButton.addEventListener(
-    'click',
-    function () {
+// ======================================================
+// RENDER: PERSONALLISTE
+// ======================================================
 
-        var text =
-            buildPromotionText();
+function renderRosterFilters() {
+
+    var chips =
+        FILTERS.map(function (filter) {
+
+            return (
+                '<button type="button" class="chip" data-filter="' + filter.id + '"' +
+                ' aria-pressed="' + (state.filter === filter.id && !state.rankFilter ? 'true' : 'false') + '">' +
+                h(filter.label) +
+                '</button>'
+            );
+        });
 
 
-        if (!text) {
+    if (state.rankFilter) {
+
+        var rung =
+            state.ladder.find(function (item) {
+                return item.rankId === state.rankFilter;
+            });
+
+        chips.push(
+            '<button type="button" class="chip" data-clear-rank aria-pressed="true" title="Rangfilter entfernen">' +
+            h(rung ? rung.label : state.rankFilter) + ' ✕</button>'
+        );
+    }
+
+
+    els.rosterFilters.innerHTML =
+        chips.join('');
+}
+
+
+els.rosterFilters.addEventListener('click', function (event) {
+
+    if (event.target.closest('[data-clear-rank]')) {
+
+        state.rankFilter = null;
+
+        render();
+
+        return;
+    }
+
+
+    var chip =
+        event.target.closest('[data-filter]');
+
+    if (chip) {
+
+        state.rankFilter = null;
+
+        setFilter(chip.getAttribute('data-filter'), false);
+    }
+});
+
+
+function promotionCell(item) {
+
+    var promotion =
+        item.promotion;
+
+    if (!promotion) {
+        return '<span class="faint">–</span>';
+    }
+
+
+    var head = '';
+    var sub = '';
+
+
+    if (promotion.status === 'ready') {
+        head = tag('möglich', 'ready');
+    }
+
+    if (promotion.status === 'full') {
+
+        var full = promotion.reasons.find(function (r) {
+            return r.type === 'full';
+        });
+
+        head = tag('Rang voll', 'full', full ? full.text : '');
+        sub = full ? full.text : '';
+    }
+
+    if (promotion.status === 'waiting') {
+
+        head = tag('ab ' + shortDate(promotion.earliest), 'wait');
+
+        sub = promotion.reasons
+            .filter(function (r) { return r.type === 'test' || r.type === 'full'; })
+            .map(function (r) { return r.text; })
+            .join(', ');
+    }
+
+    if (promotion.status === 'blocked') {
+
+        var blocking =
+            promotion.reasons.filter(function (r) {
+                return r.type !== 'wait' && r.type !== 'full';
+            });
+
+        head = blocking.map(function (r) {
+            return tag(r.type === 'strike' ? 'Strike: ' + r.text : r.text, r.type === 'test' ? 'info' : 'block');
+        }).join(' ');
+
+        if (promotion.missingTrainings.length) {
+            sub = 'Offen: ' + promotion.missingTrainings.join(', ');
+        }
+    }
+
+
+    return (
+        '<div class="cell-tags">' + head + '</div>' +
+        (sub ? '<span class="cell-sub">' + h(sub) + '</span>' : '') +
+        '<span class="cell-sub">' + h(abbr(promotion.fromId)) + ' → ' + h(abbr(promotion.toId)) + '</span>'
+    );
+}
+
+
+function testCell(item) {
+
+    var status =
+        item.testStatus;
+
+    if (!status) {
+        return '<span class="faint">–</span>';
+    }
+
+    if (status.id === 'running') {
+        return tag('bis ' + shortDate(item.values.testUntil), 'info');
+    }
+
+    return tag(testText(item), status.id === 'expired' ? 'block' : 'wait', 'Testzeit bis ' + formatDate(item.values.testUntil));
+}
+
+
+function renderRoster() {
+
+    var items =
+        state.result.items.filter(function (item) {
+
+            return (
+                matchesSearch(item) &&
+                matchesFilter(item, state.filter) &&
+                (!state.rankFilter || item.list.normalized === rungList(state.rankFilter))
+            );
+        });
+
+
+    if (!items.length) {
+
+        els.roster.innerHTML =
+            '<tr><td colspan="7" class="roster-empty">' +
+            (state.search
+                ? 'Niemand passt zu „' + h(state.search) + '“ und dem gewählten Filter.'
+                : 'Niemand passt zum gewählten Filter.') +
+            ' <button type="button" class="more" data-reset>Filter zurücksetzen</button>' +
+            '</td></tr>';
+
+        return;
+    }
+
+
+    var rows = [];
+
+
+    state.ladder.forEach(function (rung) {
+
+        var members =
+            items.filter(function (item) {
+                return item.list.normalized === rung.listNormalized;
+            }).sort(function (a, b) {
+                return String(a.card.name).localeCompare(String(b.card.name), 'de');
+            });
+
+        if (!members.length) {
             return;
         }
 
 
-        copyText(text)
+        rows.push(
+            '<tr class="rank-row"><td colspan="7">' +
+                '<h3 style="--rank-color:' + h(rung.color) + '"><span class="swatch"></span>' + h(rung.label) +
+                ' <span class="count">' + (rung.limit != null ? rung.count + '/' + rung.limit : rung.count) + '</span></h3>' +
+            '</td></tr>'
+        );
 
-        .then(function () {
-            flashPromoButton('Kopiert ✓');
-        })
 
-        .catch(function (error) {
+        members.forEach(function (item) {
 
-            console.error(
-                'CT Dashboard Copy Error:',
-                error
+            var since =
+                daysSince(item.values.promotion);
+
+            var unit =
+                optionLabel('unit', item.values.unit);
+
+            var problems =
+                dataProblems(item);
+
+
+            rows.push(
+                '<tr class="person" tabindex="0" data-card="' + h(item.card.id) + '">' +
+                    '<td><span class="cell-name">' + h(item.card.name) + '</span>' +
+                        (item.ctId ? '<span class="cell-sub">' + h(item.ctId) + '</span>' : '') + '</td>' +
+                    '<td><span class="swatch" style="--rank-color:' + h(rankColor(item.rankId)) + '"></span> ' +
+                        (h(rankLabel(item.rankId)) || '<span class="faint">fehlt</span>') + '</td>' +
+                    '<td class="col-optional">' + (h(unit) || '<span class="faint">–</span>') + '</td>' +
+                    '<td class="col-optional">' +
+                        (item.values.promotion
+                            ? h(formatDate(item.values.promotion)) +
+                                (since != null ? '<span class="cell-sub">' + (since === 0 ? 'heute' : 'vor ' + plural(since, 'Tag', 'Tagen')) + '</span>' : '')
+                            : '<span class="faint">–</span>') +
+                    '</td>' +
+                    '<td>' + testCell(item) + '</td>' +
+                    '<td>' + promotionCell(item) + '</td>' +
+                    '<td><div class="cell-tags">' +
+                        (problems.length
+                            ? problems.map(function (problem) {
+                                return tag(problem.text, problem.severity === 'error' ? 'block' : problem.severity === 'warning' ? 'wait' : '');
+                            }).join('')
+                            : '<span class="faint">–</span>') +
+                    '</div></td>' +
+                '</tr>'
             );
-
-            flashPromoButton('Kopieren fehlgeschlagen');
         });
-    }
-);
+    });
 
 
-function flashPromoButton(text) {
-
-    els.copyPromoButton.textContent =
-        text;
-
-
-    setTimeout(function () {
-
-        els.copyPromoButton.textContent =
-            'Liste kopieren';
-
-    }, 1800);
+    els.roster.innerHTML =
+        rows.join('');
 }
 
 
+function rungList(rankId) {
+
+    var rung =
+        state.ladder.find(function (item) {
+            return item.rankId === rankId;
+        });
+
+    return rung
+        ? rung.listNormalized
+        : null;
+}
+
+
+els.roster.addEventListener('click', function (event) {
+
+    if (event.target.closest('[data-reset]')) {
+
+        state.filter = 'all';
+        state.rankFilter = null;
+        state.search = '';
+        els.search.value = '';
+
+        render();
+
+        return;
+    }
+
+
+    var row =
+        event.target.closest('[data-card]');
+
+    if (row) {
+        openCardById(row.getAttribute('data-card'));
+    }
+});
+
+
+els.roster.addEventListener('keydown', function (event) {
+
+    if (event.key !== 'Enter') {
+        return;
+    }
+
+    var row =
+        event.target.closest('[data-card]');
+
+    if (row) {
+        openCardById(row.getAttribute('data-card'));
+    }
+});
+
+
 // ======================================================
-// START
+// SUCHE
 // ======================================================
 
-els.clearSearchButton.style.visibility =
-    'hidden';
+var searchTimer = null;
+
+els.search.addEventListener('input', function () {
+
+    clearTimeout(searchTimer);
+
+    searchTimer = setTimeout(function () {
+
+        state.search = els.search.value;
+
+        render();
+
+    }, 120);
+});
 
 
-setInterval(
-    updateAutoRefreshInfo,
-    1000
-);
+// ======================================================
+// LADEN
+// ======================================================
+
+function load(options) {
+
+    options = options || {};
 
 
-loadDashboard();
+    if (state.loading) {
+        return Promise.resolve();
+    }
+
+
+    state.loading = true;
+
+    els.refresh.disabled = true;
+
+
+    if (!state.result) {
+
+        els.loading.hidden = false;
+        els.content.hidden = true;
+    }
+
+
+    var cards = [];
+    var lists = [];
+
+
+    return Promise.all([
+
+        t.get('board', 'shared', 'ctSchema', null),
+
+        t.cards('id', 'name', 'idList', 'url', 'shortLink', 'labels', 'checklists', 'badges'),
+
+        t.lists('id', 'name'),
+
+        t.get('board', 'shared', 'ctPromo', null),
+
+        t.board('labels').catch(function () {
+            return { labels: [] };
+        })
+
+    ])
+
+    .then(function (values) {
+
+        state.schema =
+            ctDecodeSchema(values[0]);
+
+        state.promo =
+            ctDecodePromo(
+                values[3],
+                state.schema,
+                (values[4] && values[4].labels) || []
+            );
+
+        state.abbrIndex =
+            ctBuildAbbrIndex(state.promo);
+
+
+        cards = values[1] || [];
+        lists = values[2] || [];
+
+
+        return loadRestData(cards).then(function () {
+            return analyze(state.schema, cards, lists);
+        });
+    })
+
+    .then(function (result) {
+
+        state.ladder =
+            buildLadder(result, cards, lists);
+
+        state.result =
+            result;
+
+        state.lastUpdated =
+            new Date();
+
+
+        els.error.hidden = true;
+        els.loading.hidden = true;
+        els.content.hidden = false;
+
+        els.updated.textContent =
+            'Stand ' + formatTime(state.lastUpdated);
+
+
+        render();
+    })
+
+    .catch(function (error) {
+
+        console.error(
+            'CT Dashboard Error:',
+            error
+        );
+
+        els.loading.hidden = true;
+
+        els.error.hidden = false;
+
+        els.error.textContent =
+            'Das CT Overview konnte nicht geladen werden: ' +
+            (error.message || 'unbekannter Fehler') +
+            '. Mit „Aktualisieren“ erneut versuchen.';
+
+        if (state.result) {
+            els.content.hidden = false;
+        }
+    })
+
+    .then(function () {
+
+        state.loading = false;
+
+        els.refresh.disabled = false;
+    });
+}
+
+
+els.refresh.addEventListener('click', function () {
+    load({ silent: true });
+});
+
+
+// Automatisch aktualisieren, solange das Fenster sichtbar ist
+setInterval(function () {
+
+    if (!document.hidden) {
+        load({ silent: true });
+    }
+
+}, AUTO_REFRESH_MS);
+
+
+load();

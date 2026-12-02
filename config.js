@@ -16,7 +16,7 @@
  *   https://maci-exe.github.io
  */
 
-window.CT_TRELLO_APP_KEY = 'b9a87639c85dd19f34f0d0508d17ed85';
+window.CT_TRELLO_APP_KEY = '';
 
 window.CT_TRELLO_APP_NAME = 'CT Fields';
 
@@ -889,6 +889,15 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
     var DAY_MS = 24 * 60 * 60 * 1000;
 
 
+    function formatShortDate(date) {
+
+        return (
+            String(date.getDate()).padStart(2, '0') + '.' +
+            String(date.getMonth() + 1).padStart(2, '0') + '.'
+        );
+    }
+
+
     // =========================
     // AUSWERTUNG
     // =========================
@@ -898,6 +907,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
      *   schema, promo, abbrIndex (optional)
      *   rankId            normalisierte Rang-ID der Karte
      *   promotionDate     'YYYY-MM-DD' oder ''
+     *   testUntil         'YYYY-MM-DD' oder '' (Testzeit bis)
      *   labels            [{ id, name, color }]
      *   checklists        [{ name, checkItems: [{ name, state }] }]
      *   plausibilityCount Anzahl Plausibilitätsfehler
@@ -953,6 +963,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
             toId: options[rankIndex + 1].id,
             toLabel: options[rankIndex + 1].label,
             earliest: '',
+            testUntil: '',
             daysLeft: 0,
             reasons: [],
             missingTrainings: [],
@@ -965,44 +976,90 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
         var waiting = false;
 
 
-        // ---------- Wartezeit ----------
+        // ---------- Wartezeit + Testzeit ----------
 
-        if (config.days > 0) {
+        /*
+         * Während einer Testzeit ist keine Beförderung möglich.
+         * Die Wartezeit zählt ab dem späteren Datum von
+         * "Letzte Beförderung" und "Testzeit (bis)":
+         *
+         *   frühestens = max(letzte Beförderung, Testzeit-Ende) + Tage
+         *
+         * Ohne Wartezeit (0 Tage) ist der Tag nach dem
+         * Testzeit-Ende der früheste Termin.
+         */
 
-            var last = parseIsoDate(input.promotionDate);
+        var last = parseIsoDate(input.promotionDate);
+        var testEnd = parseIsoDate(input.testUntil);
 
-            if (!last) {
+        var testRunning =
+            !!testEnd &&
+            testEnd.getTime() >= input.today.getTime();
 
-                blocked = true;
+        if (testEnd) {
+            result.testUntil = toIsoDate(testEnd);
+        }
+
+
+        if (config.days > 0 && !last) {
+
+            blocked = true;
+
+            result.reasons.push({
+                type: 'date',
+                text: 'Letzte Beförderung fehlt'
+            });
+
+            if (testRunning) {
 
                 result.reasons.push({
-                    type: 'date',
-                    text: 'Letzte Beförderung fehlt'
+                    type: 'test',
+                    text: 'Testzeit bis ' + formatShortDate(testEnd)
                 });
+            }
 
-            } else {
+        } else if (config.days > 0 || testEnd) {
 
-                var earliest = new Date(last.getTime());
+            var base = last;
+            var offset = config.days;
 
-                earliest.setDate(earliest.getDate() + config.days);
+            if (testEnd && (!base || testEnd.getTime() > base.getTime())) {
 
-                result.earliest = toIsoDate(earliest);
+                base = testEnd;
 
-                var diff = Math.round(
-                    (earliest.getTime() - input.today.getTime()) / DAY_MS
-                );
+                offset = Math.max(offset, 1);
+            }
 
-                if (diff > 0) {
 
-                    waiting = true;
+            var earliest = new Date(base.getTime());
 
-                    result.daysLeft = diff;
+            earliest.setDate(earliest.getDate() + offset);
+
+            result.earliest = toIsoDate(earliest);
+
+
+            var diff = Math.round(
+                (earliest.getTime() - input.today.getTime()) / DAY_MS
+            );
+
+            if (diff > 0) {
+
+                waiting = true;
+
+                result.daysLeft = diff;
+
+                if (testRunning) {
 
                     result.reasons.push({
-                        type: 'wait',
-                        text: 'noch ' + diff + (diff === 1 ? ' Tag' : ' Tage')
+                        type: 'test',
+                        text: 'Testzeit bis ' + formatShortDate(testEnd)
                     });
                 }
+
+                result.reasons.push({
+                    type: 'wait',
+                    text: 'noch ' + diff + (diff === 1 ? ' Tag' : ' Tage')
+                });
             }
         }
 
@@ -1270,6 +1327,41 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
             '?fields=name,idCard' +
             '&checkItems=all' +
             '&checkItem_fields=name,state,pos' +
+            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
+            '&token=' + encodeURIComponent(token);
+
+        return fetch(url).then(function (response) {
+
+            if (!response.ok) {
+
+                var error = new Error(
+                    'Trello-API antwortet mit HTTP ' + response.status
+                );
+
+                error.status = response.status;
+
+                throw error;
+            }
+
+            return response.json();
+        });
+    };
+
+
+    /*
+     * Alle offenen Listen des Boards inkl. Listenlimit
+     * (softLimit = "x von y" im Spaltenkopf).
+     * Rückgabe: [{ id, name, softLimit }]
+     */
+
+    window.ctRestFetchBoardLists = function (t, token) {
+
+        var url =
+            'https://api.trello.com/1/boards/' +
+            encodeURIComponent(t.getContext().board) +
+            '/lists' +
+            '?filter=open' +
+            '&fields=name,softLimit' +
             '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
             '&token=' + encodeURIComponent(token);
 
