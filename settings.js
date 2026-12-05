@@ -429,6 +429,17 @@ function createColorSelect(
     var select =
         document.createElement('select');
 
+    select.className =
+        'color-select';
+
+
+    // Farbbalken links zeigt die gewählte Farbe
+    function paint() {
+
+        select.style.boxShadow =
+            'inset 6px 0 0 ' + getCssColor(select.value);
+    }
+
 
     CT_COLOR_OPTIONS.forEach(
         function (color) {
@@ -465,10 +476,15 @@ function createColorSelect(
 
             callback(select.value);
 
+            paint();
+
             markDirty();
 
         }
     );
+
+
+    paint();
 
 
     return select;
@@ -1319,6 +1335,24 @@ function render() {
 
     if (!promo) {
 
+        var savedTab = null;
+
+        try {
+            savedTab = window.localStorage.getItem('ctSettingsTab');
+        } catch (error) {
+            savedTab = null;
+        }
+
+        if (savedTab && savedTab !== activeTab) {
+            setTimeout(function () {
+                switchTab(savedTab);
+            }, 0);
+        }
+    }
+
+
+    if (!promo) {
+
         promo =
             ctDecodePromo(
                 boardSharedData.ctPromo,
@@ -1341,6 +1375,8 @@ function render() {
 
 
     updateSizeInfo();
+
+    updateNavCounts();
 }
 
 
@@ -1614,7 +1650,7 @@ defaultsButton.addEventListener(
     'click',
     function () {
 
-        if (activeTab === 'promo') {
+        if (isPromoTab(activeTab)) {
 
             var confirmedPromo =
                 window.confirm(
@@ -2164,41 +2200,52 @@ Promise.all([
 // TABS
 // ======================================================
 
+function isPromoTab(tab) {
+    return String(tab || '').indexOf('promo') === 0;
+}
+
+
 function switchTab(tab) {
+
+    // Alte Aufrufe mit 'promo' landen bei den Rängen
+    if (tab === 'promo') {
+        tab = 'promo-ranks';
+    }
+
+    if (!document.querySelector('[data-view="' + tab + '"]')) {
+        tab = 'fields';
+    }
+
 
     activeTab =
         tab;
 
 
-    document.querySelectorAll('.tab-button').forEach(
-        function (button) {
+    document.querySelectorAll('.nav[data-tab]').forEach(function (button) {
 
-            button.classList.toggle(
-                'active',
-                button.getAttribute('data-tab') === tab
-            );
+        if (button.getAttribute('data-tab') === tab) {
+            button.setAttribute('aria-current', 'page');
+        } else {
+            button.removeAttribute('aria-current');
         }
-    );
+    });
 
 
-    document.getElementById('tabFields').hidden =
-        tab !== 'fields';
-
-
-    document.getElementById('tabPromo').hidden =
-        tab !== 'promo';
+    document.querySelectorAll('[data-view]').forEach(function (panel) {
+        panel.hidden = panel.getAttribute('data-view') !== tab;
+    });
 
 
     defaultsButton.textContent =
-        tab === 'promo'
+        isPromoTab(tab)
             ? 'Standard-Kriterien laden'
             : 'Standardwerte laden';
 
 
-    if (tab === 'promo') {
+    if (isPromoTab(tab) && promo) {
 
         /*
-         * Ränge können im Tab "Felder" geändert worden sein
+         * Ränge können im Bereich "Felder" geändert worden sein
          * (auch ungespeichert) – daher neu abgleichen.
          */
 
@@ -2208,10 +2255,20 @@ function switchTab(tab) {
 
         renderPromo();
     }
+
+
+    try {
+        window.localStorage.setItem('ctSettingsTab', tab);
+    } catch (error) {
+        // ohne Speicher: kein Merken
+    }
+
+
+    window.scrollTo(0, 0);
 }
 
 
-document.querySelectorAll('.tab-button').forEach(
+document.querySelectorAll('.nav[data-tab]').forEach(
     function (button) {
 
         button.addEventListener(
@@ -2225,6 +2282,48 @@ document.querySelectorAll('.tab-button').forEach(
         );
     }
 );
+
+
+// Zähler im Seitenmenü
+function updateNavCounts() {
+
+    var fieldsCount =
+        document.getElementById('navFieldsCount');
+
+    var trainingsCount =
+        document.getElementById('navTrainingsCount');
+
+
+    if (fieldsCount && schema && schema.fields) {
+        fieldsCount.textContent = schema.fields.length;
+    }
+
+    if (trainingsCount) {
+        trainingsCount.textContent =
+            promo && promo.items && promo.items.length
+                ? promo.items.length
+                : '';
+        trainingsCount.hidden = !trainingsCount.textContent;
+    }
+}
+
+
+// Trello-Theme übernehmen (hell / dunkel)
+(function () {
+
+    try {
+
+        var context =
+            t.getContext() || {};
+
+        if (context.theme === 'dark' || context.theme === 'light') {
+            document.documentElement.setAttribute('data-theme', context.theme);
+        }
+
+    } catch (error) {
+        // Systemeinstellung gilt
+    }
+})();
 
 
 // ======================================================
@@ -2852,72 +2951,71 @@ function loadBoardItems() {
 
 /*
  * Gleicht promo.items mit den Fortbildungen vom Board ab.
- * - neue Fortbildungen werden ergänzt und pro Schritt
- *   nach der "(ab …)"-Automatik vorbelegt
- * - Schritte ohne Festlegung (req = null) werden komplett
- *   nach Automatik vorbelegt
- * - Fortbildungen, die nicht mehr auf dem Board sind, bleiben
- *   stehen (markiert), bis sie entfernt werden
+ *
+ * - Es bleiben nur Punkte, die aktuell in einer Checkliste
+ *   "Fortbildungen" auf dem Board stehen.
+ * - Neue Punkte kommen ans Ende und werden pro Schritt nach
+ *   der "(ab …)"-Automatik vorbelegt.
+ * - Die Reihenfolge bestimmst du (Ziehen / Pfeile); beim
+ *   allerersten Abgleich gilt die Reihenfolge vom Board.
+ *
+ * Läuft nur, wenn die Punkte vom Board wirklich geladen
+ * wurden – sonst bleibt alles unverändert.
  *
  * Rückgabe: true, wenn sich etwas geändert hat.
  */
 
 function syncMatrixItems() {
 
+    if (boardItemsState !== 'ok' || !boardItems) {
+        return false;
+    }
+
+
     var current =
         (promo.items || []).slice();
 
-    var knownKeys =
+    var onBoard =
         {};
 
-    current.forEach(function (name) {
-        knownKeys[ctNormalizeItemName(name)] = true;
+    boardItems.forEach(function (name) {
+        onBoard[ctNormalizeItemName(name)] = name;
+    });
+
+
+    var kept =
+        current.filter(function (name) {
+            return onBoard[ctNormalizeItemName(name)];
+        });
+
+    var keptKeys =
+        {};
+
+    kept.forEach(function (name) {
+        keptKeys[ctNormalizeItemName(name)] = true;
     });
 
 
     var added =
-        [];
+        boardItems.filter(function (name) {
+            return !keptKeys[ctNormalizeItemName(name)];
+        });
 
-    (boardItems || []).forEach(function (name) {
-
-        if (!knownKeys[ctNormalizeItemName(name)]) {
-
-            knownKeys[ctNormalizeItemName(name)] = true;
-
-            added.push(name);
-        }
-    });
-
-
-    // Reihenfolge: wie auf dem Board, danach alte Einträge
-    var boardOrder =
-        {};
-
-    (boardItems || []).forEach(function (name, index) {
-        boardOrder[ctNormalizeItemName(name)] = index;
-    });
+    var removed =
+        current.filter(function (name) {
+            return !onBoard[ctNormalizeItemName(name)];
+        });
 
 
     var items =
-        current.concat(added).sort(function (a, b) {
-
-            var ia = boardOrder[ctNormalizeItemName(a)];
-            var ib = boardOrder[ctNormalizeItemName(b)];
-
-            if (ia === undefined && ib === undefined) return 0;
-            if (ia === undefined) return 1;
-            if (ib === undefined) return -1;
-
-            return ia - ib;
-        });
-
+        kept.concat(added);
 
     var abbrIndex =
         ctBuildAbbrIndex(promo);
 
     var changed =
         added.length > 0 ||
-        items.join('\n') !== current.join('\n');
+        removed.length > 0;
 
 
     promo.ranks.forEach(function (rank, rankIndex) {
@@ -2939,6 +3037,11 @@ function syncMatrixItems() {
         }
 
 
+        removed.forEach(function (name) {
+            setRequired(rank, name, false);
+        });
+
+
         added.forEach(function (name) {
 
             if (ctAutoRequired(name, rankIndex, abbrIndex)) {
@@ -2953,6 +3056,33 @@ function syncMatrixItems() {
 
 
     return changed;
+}
+
+
+function moveTraining(from, to) {
+
+    var items =
+        promo.items.slice();
+
+    if (
+        from < 0 || from >= items.length ||
+        to < 0 || to >= items.length ||
+        from === to
+    ) {
+        return;
+    }
+
+    var moved =
+        items.splice(from, 1)[0];
+
+    items.splice(to, 0, moved);
+
+    promo.items =
+        items;
+
+    renderMatrix();
+
+    markDirty('Reihenfolge geändert – noch nicht gespeichert');
 }
 
 
@@ -3116,16 +3246,18 @@ function renderMatrix() {
     }
 
 
-    if (
-        boardItemsState === 'ok' &&
-        syncMatrixItems()
-    ) {
+    var synced =
+        syncMatrixItems();
 
+
+    if (synced) {
         markDirty('Fortbildungen vom Board übernommen – bitte prüfen und speichern');
     }
 
 
     renderMatrixStatus();
+
+    updateNavCounts();
 
 
     promoMatrixContainer.innerHTML =
@@ -3156,8 +3288,15 @@ function renderMatrix() {
             });
 
 
+    /*
+     * Solange die Punkte vom Board nicht geladen sind, nichts
+     * anzeigen – sonst sähe man evtl. veraltete Einträge.
+     */
+
     var items =
-        promo.items || [];
+        boardItemsState === 'ok'
+            ? (promo.items || [])
+            : [];
 
 
     if (!items.length) {
@@ -3168,19 +3307,11 @@ function renderMatrix() {
     if (!columns.length) {
 
         promoMatrixContainer.innerHTML =
-            '<div class="promo-empty">Kein aktiver Schritt prüft Fortbildungen ' +
-            '(Spalte „Fortbildungen“ in der Tabelle oben).</div>';
+            '<div class="promo-empty">Kein aktiver Schritt prüft Fortbildungen. ' +
+            'Unter „Ränge“ bei mindestens einem Rang „Fortbildungen“ anhaken.</div>';
 
         return;
     }
-
-
-    var onBoard =
-        {};
-
-    (boardItems || []).forEach(function (name) {
-        onBoard[ctNormalizeItemName(name)] = true;
-    });
 
 
     var table =
@@ -3199,13 +3330,29 @@ function renderMatrix() {
         document.createElement('tr');
 
 
-    var firstHead =
+    var handleHead =
         document.createElement('th');
 
-    firstHead.textContent =
+    handleHead.setAttribute('aria-label', 'Verschieben');
+
+    headRow.appendChild(handleHead);
+
+
+    var nameHead =
+        document.createElement('th');
+
+    nameHead.textContent =
         'Fortbildung';
 
-    headRow.appendChild(firstHead);
+    headRow.appendChild(nameHead);
+
+
+    var moveHead =
+        document.createElement('th');
+
+    moveHead.setAttribute('aria-label', 'Reihenfolge');
+
+    headRow.appendChild(moveHead);
 
 
     columns.forEach(function (column) {
@@ -3261,6 +3408,11 @@ function renderMatrix() {
             button.textContent =
                 pair[0];
 
+            button.setAttribute(
+                'aria-label',
+                (pair[1] ? 'Alle' : 'Keine') + ' Fortbildungen für ' + column.from.label + ' → ' + column.to.label
+            );
+
 
             button.addEventListener('click', function () {
 
@@ -3295,12 +3447,117 @@ function renderMatrix() {
     var tbody =
         document.createElement('tbody');
 
+    var dragFrom =
+        null;
 
-    items.forEach(function (name) {
+
+    function clearDropMarks() {
+
+        tbody.querySelectorAll('.drop-before, .drop-after').forEach(function (row) {
+            row.classList.remove('drop-before', 'drop-after');
+        });
+    }
+
+
+    items.forEach(function (name, index) {
 
         var row =
             document.createElement('tr');
 
+        row.draggable =
+            true;
+
+
+        // ---------- Ziehen ----------
+
+        row.addEventListener('dragstart', function (event) {
+
+            dragFrom = index;
+
+            row.classList.add('dragging');
+
+            event.dataTransfer.effectAllowed = 'move';
+
+            try {
+                event.dataTransfer.setData('text/plain', String(index));
+            } catch (error) {
+                // manche Browser brauchen das nicht
+            }
+        });
+
+
+        row.addEventListener('dragend', function () {
+
+            dragFrom = null;
+
+            row.classList.remove('dragging');
+
+            clearDropMarks();
+        });
+
+
+        row.addEventListener('dragover', function (event) {
+
+            if (dragFrom === null) {
+                return;
+            }
+
+            event.preventDefault();
+
+            var rect = row.getBoundingClientRect();
+            var after = event.clientY > rect.top + rect.height / 2;
+
+            clearDropMarks();
+
+            row.classList.add(after ? 'drop-after' : 'drop-before');
+        });
+
+
+        row.addEventListener('drop', function (event) {
+
+            event.preventDefault();
+
+            if (dragFrom === null) {
+                return;
+            }
+
+            var rect = row.getBoundingClientRect();
+            var after = event.clientY > rect.top + rect.height / 2;
+
+            var target = index + (after ? 1 : 0);
+
+            if (dragFrom < target) {
+                target -= 1;
+            }
+
+            var from = dragFrom;
+
+            dragFrom = null;
+
+            clearDropMarks();
+
+            moveTraining(from, target);
+        });
+
+
+        // ---------- Griff ----------
+
+        var handleCell =
+            document.createElement('td');
+
+        handleCell.className =
+            'handle-cell';
+
+        handleCell.textContent =
+            '⋮⋮';
+
+        handleCell.title =
+            'Ziehen zum Verschieben';
+
+        row.appendChild(handleCell);
+
+
+        // ---------- Name ----------
 
         var nameCell =
             document.createElement('td');
@@ -3308,81 +3565,67 @@ function renderMatrix() {
         nameCell.className =
             'matrix-name';
 
-
-        var nameText =
-            document.createElement('span');
-
-        nameText.textContent =
+        nameCell.textContent =
             name;
-
-        nameCell.appendChild(nameText);
-
-
-        if (
-            boardItems &&
-            !onBoard[ctNormalizeItemName(name)]
-        ) {
-
-            row.classList.add('stale');
-
-
-            var badge =
-                document.createElement('span');
-
-            badge.className =
-                'meta-pill';
-
-            badge.textContent =
-                'nicht mehr auf dem Board';
-
-            nameCell.appendChild(badge);
-
-
-            var remove =
-                document.createElement('button');
-
-            remove.type =
-                'button';
-
-            remove.className =
-                'link-button';
-
-            remove.textContent =
-                'entfernen';
-
-
-            remove.addEventListener('click', function () {
-
-                var key =
-                    ctNormalizeItemName(name);
-
-
-                promo.items =
-                    promo.items.filter(function (item) {
-                        return ctNormalizeItemName(item) !== key;
-                    });
-
-
-                promo.ranks.forEach(function (rank) {
-
-                    if (Array.isArray(rank.req)) {
-                        setRequired(rank, name, false);
-                    }
-                });
-
-
-                renderMatrix();
-
-                markDirty();
-            });
-
-
-            nameCell.appendChild(remove);
-        }
-
 
         row.appendChild(nameCell);
 
+
+        // ---------- Pfeile ----------
+
+        var moveCell =
+            document.createElement('td');
+
+        moveCell.className =
+            'move-cell';
+
+
+        [['↑', -1, 'nach oben'], ['↓', 1, 'nach unten']].forEach(function (pair) {
+
+            var button =
+                document.createElement('button');
+
+            button.type =
+                'button';
+
+            button.className =
+                'mini';
+
+            button.textContent =
+                pair[0];
+
+            button.setAttribute('aria-label', name + ' ' + pair[2]);
+
+            button.disabled =
+                (pair[1] < 0 && index === 0) ||
+                (pair[1] > 0 && index === items.length - 1);
+
+
+            button.addEventListener('click', function () {
+
+                moveTraining(index, index + pair[1]);
+
+                // Fokus auf dem verschobenen Eintrag halten
+                var rows = promoMatrixContainer.querySelectorAll('tbody tr');
+                var moved = rows[index + pair[1]];
+
+                if (moved) {
+                    var same = moved.querySelectorAll('.mini')[pair[1] < 0 ? 0 : 1];
+                    if (same && !same.disabled) same.focus();
+                }
+            });
+
+
+            moveCell.appendChild(button);
+
+            moveCell.appendChild(document.createTextNode(' '));
+        });
+
+
+        row.appendChild(moveCell);
+
+
+        // ---------- Haken pro Schritt ----------
 
         columns.forEach(function (column) {
 
@@ -3404,6 +3647,8 @@ function renderMatrix() {
 
             checkbox.title =
                 name + ' – ' + column.from.label + ' → ' + column.to.label;
+
+            checkbox.setAttribute('aria-label', checkbox.title);
 
 
             checkbox.addEventListener('change', function () {
