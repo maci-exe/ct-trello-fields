@@ -1,3 +1,14 @@
+/*
+ * GitHub Pages erlaubt Browsern, Dateien 10 Minuten zu cachen.
+ * Ohne Versionsnummer zeigt Trello nach einem Update sonst
+ * noch die alte Seite, während die Scripts schon neu sind
+ * -> die Seite bleibt beim Laden hängen.
+ */
+function fresh(path) {
+    return path + '?v=' + Date.now();
+}
+
+
 window.TrelloPowerUp.initialize({
 
     // ==================================================
@@ -13,7 +24,7 @@ window.TrelloPowerUp.initialize({
                     return t.modal({
                         title: 'CT Overview',
                         url: t.signUrl(
-                            './dashboard.html',
+                            fresh('./dashboard.html'),
                             {
                                 v: String(Date.now())
                             }
@@ -31,7 +42,7 @@ window.TrelloPowerUp.initialize({
                     return t.modal({
                         title: 'CT Fields – Einstellungen',
                         url: t.signUrl(
-                            './settings.html',
+                            fresh('./settings.html'),
                             {
                                 v: String(Date.now())
                             }
@@ -58,7 +69,7 @@ window.TrelloPowerUp.initialize({
                 type: 'iframe',
 
                 url: t.signUrl(
-                    './fields.html',
+                    fresh('./fields.html'),
                     {
                         v: String(Date.now())
                     }
