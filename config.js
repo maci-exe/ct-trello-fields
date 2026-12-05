@@ -1465,30 +1465,69 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
     window.ctRestFetchBoardChecklists = function (t, token) {
 
-        var url =
+        var base =
             'https://api.trello.com/1/boards/' +
-            encodeURIComponent(t.getContext().board) +
-            '/checklists' +
-            '?fields=name,idCard' +
-            '&checkItems=all' +
-            '&checkItem_fields=name,state,pos' +
+            encodeURIComponent(t.getContext().board);
+
+        var auth =
             '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
             '&token=' + encodeURIComponent(token);
 
-        return fetch(url).then(function (response) {
 
-            if (!response.ok) {
+        function get(url) {
 
-                var error = new Error(
-                    'Trello-API antwortet mit HTTP ' + response.status
-                );
+            return fetch(url).then(function (response) {
 
-                error.status = response.status;
+                if (!response.ok) {
 
-                throw error;
-            }
+                    var error = new Error(
+                        'Trello-API antwortet mit HTTP ' + response.status
+                    );
 
-            return response.json();
+                    error.status = response.status;
+
+                    throw error;
+                }
+
+                return response.json();
+            });
+        }
+
+
+        /*
+         * /checklists liefert auch Checklisten archivierter Karten
+         * (dort stehen oft alte Schreibweisen). Deshalb nur
+         * Checklisten von offenen Karten behalten.
+         */
+
+        return Promise.all([
+
+            get(
+                base + '/checklists' +
+                '?fields=name,idCard' +
+                '&checkItems=all' +
+                '&checkItem_fields=name,state,pos' +
+                auth
+            ),
+
+            get(
+                base + '/cards' +
+                '?filter=open' +
+                '&fields=id' +
+                auth
+            )
+
+        ]).then(function (values) {
+
+            var open = {};
+
+            (values[1] || []).forEach(function (card) {
+                open[card.id] = true;
+            });
+
+            return (values[0] || []).filter(function (list) {
+                return open[list.idCard];
+            });
         });
     };
 
