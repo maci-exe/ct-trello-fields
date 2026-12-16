@@ -4463,6 +4463,322 @@ function friendlyError(error) {
 
 
 // ======================================================
+// BESCHREIBUNG (Einheitsbeitritt / Beförderungen)
+// ======================================================
+
+/*
+ * Vorlage auf den Karten:
+ *
+ *   ## Einheitsbeitritt
+ *   - Aufgenommen am: 01.04.2026
+ *   ## Beförderungen
+ *   - Beförderung zum Lance Corporal: 01.04.2026
+ *   - Beförderung zum Corporal:
+ *   ...
+ *   ## Kontakt
+ *
+ * Befördern zu X:      Zeile X = heute. Steht dort schon ein Datum,
+ *                      bleibt das erste und das neue kommt in Klammern dahinter.
+ * Degradieren zu X:    Zeilen aller Ränge über X werden geleert,
+ *                      Zeile X behält ihr Datum.
+ * Aufgenommen am:      wenn leer -> Datum, an dem die Karte erstellt wurde.
+ *
+ * Für "Rückgängig" werden nur die geänderten Zeilen gemerkt:
+ *   { r: { rankId: alterWert }, j: alterWert, o: alteBeschreibung }
+ */
+
+var DESC_LINE = /^(\s*[-*+]\s*Beförderung zum\s+)(.+?)(\s*:)[ \t]*(.*)$/;
+var DESC_JOIN = /^(\s*[-*+]\s*Aufgenommen am\s*:)[ \t]*(.*)$/;
+var DESC_HEADING = /^\s*#{1,6}\s*\**\s*(.+?)\s*\**\s*$/;
+var DESC_SPACER = '‌';
+
+
+function descKey(text) {
+    return String(text || '').toLowerCase().replace(/[^a-zäöüß0-9]/g, '');
+}
+
+
+function germanDate(iso) {
+    var parts = String(iso || '').split('-');
+    return parts.length === 3 ? parts[2] + '.' + parts[1] + '.' + parts[0] : iso;
+}
+
+
+// Trello-IDs beginnen mit dem Erstellungszeitpunkt (Sekunden, hex)
+function cardCreatedIso(cardId) {
+
+    var seconds = parseInt(String(cardId).slice(0, 8), 16);
+
+    // Unplausibel (vor 2011 / in der Zukunft): heute nehmen
+    if (!seconds || seconds < 1293840000 || seconds * 1000 > Date.now()) {
+        return isoToday();
+    }
+
+    var date = new Date(seconds * 1000);
+
+    return date.getFullYear() + '-' +
+        String(date.getMonth() + 1).padStart(2, '0') + '-' +
+        String(date.getDate()).padStart(2, '0');
+}
+
+
+// Ränge mit Zeile in der Beschreibung (ohne Interessenten), aufsteigend
+function descRanks() {
+
+    var field = getField(state.schema, 'rank');
+
+    return ((field && field.options) || []).filter(function (option) {
+        return option.id !== 'private-first-class' && option.id !== 'high-general';
+    });
+}
+
+
+function restCard(cardId, method, params) {
+
+    var query = Object.keys(params || {}).map(function (key) {
+        return encodeURIComponent(key) + '=' + encodeURIComponent(params[key]);
+    });
+
+    query.push('key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY));
+    query.push('token=' + encodeURIComponent(state.token));
+
+    var url = 'https://api.trello.com/1/cards/' + encodeURIComponent(cardId) + '?' + query.join('&');
+
+    return fetch(url, { method: method }).then(function (response) {
+
+        if (!response.ok) {
+            var error = new Error('Trello-API antwortet mit HTTP ' + response.status);
+            error.status = response.status;
+            throw error;
+        }
+
+        return response.json();
+    });
+}
+
+
+function readDescription(cardId) {
+    return restCard(cardId, 'GET', { fields: 'desc' }).then(function (card) {
+        return card.desc || '';
+    });
+}
+
+
+function writeDescription(cardId, desc) {
+    return restCard(cardId, 'PUT', { desc: desc });
+}
+
+
+function emptyTemplate() {
+
+    var lines = ['## Einheitsbeitritt', '', '- Aufgenommen am:', '', '## Beförderungen', ''];
+
+    descRanks().forEach(function (option) {
+        if (option.id !== 'commander') {
+            lines.push('- Beförderung zum ' + option.label + ':');
+        }
+    });
+
+    return lines.concat(['', DESC_SPACER, '', '## Kontakt', '', '- Forum:', '- Discord:', '- TeamSpeak:']).join('\n');
+}
+
+
+/*
+ * Reine Textbearbeitung (ohne Trello), damit testbar.
+ * Rückgabe: { desc, change } – change = null, wenn nichts zu tun war.
+ */
+
+function applyRankToDescription(desc, cardId, fromId, toId, todayIso) {
+
+    var ranks = descRanks();
+    var order = ranks.map(function (option) { return option.id; });
+    var toIndex = order.indexOf(toId);
+    var fromIndex = order.indexOf(fromId);   // Interessent = -1
+    var up = toIndex > fromIndex;
+    var today = germanDate(todayIso);
+
+    var change = { r: {} };
+    var original = desc;
+
+    if (!/Beförderung zum/i.test(desc)) {
+
+        // Noch keine Vorlage: anlegen. Alte Beschreibung (z. B. Bewerbungstext) bleibt darunter.
+        if (desc.length <= 300) {
+            change.o = desc;
+        }
+
+        desc = emptyTemplate() + (desc.trim() ? '\n\n' + desc : '');
+    }
+
+
+    var lines = desc.split('\n');
+    var rankByKey = {};
+
+    ranks.forEach(function (option) {
+        rankByKey[descKey(option.label)] = option.id;
+    });
+
+    var targetLine = -1;
+    var lastRankLine = -1;
+    var promotionHeading = -1;
+
+
+    lines.forEach(function (line, index) {
+
+        var heading = DESC_HEADING.exec(line);
+
+        if (heading && descKey(heading[1]) === 'beförderungen') {
+            promotionHeading = index;
+        }
+
+        var join = DESC_JOIN.exec(line);
+
+        if (join && !/\d/.test(join[2])) {
+            change.j = join[2];
+            lines[index] = join[1] + ' ' + germanDate(cardCreatedIso(cardId));
+            return;
+        }
+
+        var match = DESC_LINE.exec(line);
+
+        if (!match) {
+            return;
+        }
+
+        var rankId = rankByKey[descKey(match[2])];
+
+        if (!rankId) {
+            return;
+        }
+
+        lastRankLine = index;
+
+        var rankIndex = order.indexOf(rankId);
+        var value = match[4].trim();
+        var next = value;
+
+        if (rankId === toId && up) {
+
+            targetLine = index;
+
+            if (!/\d/.test(value)) {
+                next = today;
+            } else {
+                // Erstes Datum bleibt, neues in Klammern (ältere Klammer wird ersetzt)
+                next = value.replace(/\s*\(.*\)\s*$/, '') + ' (' + today + ')';
+            }
+
+        } else if (!up && rankIndex > toIndex && value) {
+
+            next = '';
+        }
+
+        if (next !== value) {
+            change.r[rankId] = value;
+            lines[index] = match[1] + match[2] + match[3] + (next ? ' ' + next : '');
+        }
+    });
+
+
+    // Zeile für den Zielrang fehlt (z. B. Commander): nach der letzten Rangzeile einfügen
+    if (up && targetLine === -1 && toIndex !== -1) {
+
+        var insertAt = lastRankLine !== -1 ? lastRankLine + 1 : (promotionHeading !== -1 ? promotionHeading + 2 : lines.length);
+
+        lines.splice(insertAt, 0, '- Beförderung zum ' + ranks[toIndex].label + ': ' + today);
+        change.r[toId] = null;   // null = Zeile wurde neu eingefügt
+    }
+
+
+    desc = lines.join('\n');
+
+    if (desc === original) {
+        return { desc: desc, change: null };
+    }
+
+    if (!Object.keys(change.r).length) {
+        delete change.r;
+    }
+
+    return { desc: desc, change: change };
+}
+
+
+function undoDescriptionChange(desc, change) {
+
+    if (change.hasOwnProperty('o')) {
+        return change.o;
+    }
+
+    var ranks = descRanks();
+    var rankByKey = {};
+
+    ranks.forEach(function (option) {
+        rankByKey[descKey(option.label)] = option.id;
+    });
+
+    var restore = change.r || {};
+
+    return desc.split('\n').map(function (line) {
+
+        var join = DESC_JOIN.exec(line);
+
+        if (join && change.hasOwnProperty('j')) {
+            return join[1] + (change.j ? ' ' + change.j : '');
+        }
+
+        var match = DESC_LINE.exec(line);
+        var rankId = match && rankByKey[descKey(match[2])];
+
+        if (!rankId || !restore.hasOwnProperty(rankId)) {
+            return line;
+        }
+
+        if (restore[rankId] === null) {
+            return undefined;   // eingefügte Zeile wieder weg
+        }
+
+        return match[1] + match[2] + match[3] + (restore[rankId] ? ' ' + restore[rankId] : '');
+
+    }).filter(function (line) {
+        return line !== undefined;
+    }).join('\n');
+}
+
+
+function updateDescription(cardId, fromId, toId) {
+
+    if (!state.token) {
+        return Promise.resolve(null);
+    }
+
+    return readDescription(cardId).then(function (desc) {
+
+        var result = applyRankToDescription(desc, cardId, fromId, toId, isoToday());
+
+        if (!result.change) {
+            return null;
+        }
+
+        return writeDescription(cardId, result.desc).then(function () {
+            return result.change;
+        });
+    });
+}
+
+
+function restoreDescription(cardId, change) {
+
+    return readDescription(cardId).then(function (desc) {
+
+        var restored = undoDescriptionChange(desc, change);
+
+        return restored === desc ? null : writeDescription(cardId, restored);
+    });
+}
+
+
+// ======================================================
 // AKTION: RANG ÄNDERN (BEFÖRDERN / DEGRADIEREN)
 // ======================================================
 
@@ -4471,8 +4787,10 @@ function friendlyError(error) {
  *
  * Nach oben:  Rang, Spalte, Position, letzte Beförderung = heute,
  *             optional Testzeit.
- * Nach unten: Rang, Spalte, Position, Testzeit wird gelöscht.
- *             Letzte Beförderung bleibt unverändert.
+ * Nach unten: Rang, Spalte, Position, letzte Beförderung = heute,
+ *             Testzeit wird gelöscht.
+ *
+ * Danach wird die Kartenbeschreibung nachgezogen (siehe BESCHREIBUNG).
  */
 
 function changeRank(item, toId, opts) {
@@ -4522,9 +4840,8 @@ function changeRank(item, toId, opts) {
             testUntil: testUntil
         });
 
-        if (up) {
-            next.promotion = isoToday();
-        }
+        // Gilt fürs Befördern und Degradieren (Wartezeit startet neu)
+        next.promotion = isoToday();
 
         var position = positionFor(toId);
 
@@ -4547,8 +4864,16 @@ function changeRank(item, toId, opts) {
 
     .then(function () {
 
-        // 3. Protokoll für den Forumstext
-        return saveLog(state.forumLog.concat([{
+        // 3. Beschreibung anpassen – scheitert das, bleibt die Rangänderung trotzdem
+        return updateDescription(cardId, item.rankId, toId).catch(function (error) {
+            state.forumError = 'Beschreibung von ' + item.card.name + ' nicht angepasst: ' + friendlyError(error);
+            return null;
+        });
+    })
+
+    .then(function (descChange) {
+
+        var entry = {
             k: opts.kind,
             c: cardId,
             n: item.card.name,
@@ -4557,7 +4882,14 @@ function changeRank(item, toId, opts) {
             tu: testUntil,
             d: isoToday(),
             pv: { l: moves ? oldListId : null, v: pickChanged(before) }
-        }])).catch(function (error) {
+        };
+
+        if (descChange) {
+            entry.pv.ds = descChange;
+        }
+
+        // 4. Protokoll für den Forumstext
+        return saveLog(state.forumLog.concat([entry])).catch(function (error) {
 
             // Rangänderung ist durch – nur das Protokoll ging nicht
             state.forumError = error.message;
@@ -4687,6 +5019,17 @@ function undo(index) {
         });
 
         return writeCardValues(entry.c, restored);
+    })
+
+    .then(function () {
+
+        if (!entry.pv || !entry.pv.ds) {
+            return null;
+        }
+
+        return restoreDescription(entry.c, entry.pv.ds).catch(function (error) {
+            state.forumError = 'Beschreibung von ' + entry.n + ' nicht zurückgesetzt: ' + friendlyError(error);
+        });
     })
 
     .then(function () {
