@@ -2875,6 +2875,7 @@ function matchesFilter(item, filter) {
         case 'soon': return status === 'waiting';
         case 'blocked': return status === 'blocked';
         case 'test': return !!item.testStatus;
+        case 'strike': return !!item.strike;
         case 'data': return dataProblems(item).length > 0;
         default: return true;
     }
@@ -2912,6 +2913,7 @@ var ICONS = {
     data: '<svg viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.5v.01"/></svg>',
     people: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 010 6.8M18.5 14.8c1.6.8 2.6 2.5 3 5.2"/></svg>',
     forum: '<svg viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 011 1v11a1 1 0 01-1 1H10l-5 4V5a1 1 0 011-1z"/><path d="M8.5 9h7M8.5 12.5h4.5"/></svg>',
+    strike: '<svg viewBox="0 0 24 24"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg>',
     chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>'
 };
 
@@ -2923,6 +2925,7 @@ var VIEW_TITLES = {
     soon: 'Beförderungen',
     blocked: 'Beförderungen',
     test: 'Testzeiten',
+    strike: 'Strikes',
     data: 'Daten prüfen',
     people: 'Personal',
     forum: 'Forumstext'
@@ -3010,6 +3013,7 @@ function renderNav() {
             : '') +
 
         navButton('test', 'Testzeiten', ICONS.test, countOf('test'), expired ? 'block' : 'wait') +
+        navButton('strike', 'Strikes', ICONS.strike, countOf('strike'), strikeNeedsAction() ? 'block' : 'wait') +
         navButton('data', 'Daten prüfen', ICONS.data, countOf('data'), 'wait') +
         navButton('people', 'Personal', ICONS.people, state.result.items.length) +
         navButton('forum', 'Forumstext', ICONS.forum, state.forumLog.length, 'info');
@@ -3067,6 +3071,7 @@ function render() {
         soon: renderPromo,
         blocked: renderPromo,
         test: renderTests,
+        strike: renderStrikes,
         data: renderData,
         people: renderPeople,
         forum: renderForum
@@ -3385,6 +3390,13 @@ function nextPanel() {
         return item.testStatus && item.testStatus.id === 'expired';
     }).forEach(function (item) {
         rows.push({ item: item, what: 'Testzeit seit ' + plural(Math.abs(item.testStatus.days), 'Tag', 'Tagen') + ' abgelaufen', tag: tag('entscheiden', 'block'), go: 'test' });
+    });
+
+
+    state.result.items.filter(function (item) {
+        return item.strike && item.strike.status === 'expired' && item.strike.labels.length;
+    }).forEach(function (item) {
+        rows.push({ item: item, what: 'Strike seit ' + plural(Math.abs(item.strike.days), 'Tag', 'Tagen') + ' abgelaufen', tag: tag('Label entfernen', 'block'), go: 'strike' });
     });
 
 
@@ -3844,6 +3856,170 @@ function testEntry(item) {
 // ANSICHT: DATEN PRÜFEN
 // ======================================================
 
+// ======================================================
+// STRIKES
+// ======================================================
+
+/*
+ * Strike = Label auf der Karte (1./2./3. Strike) plus
+ * Enddatum im Feld "Strike" (Datumsfeld, "Strike" im Namen).
+ *
+ * status:
+ *   'expired'  Enddatum vorbei, Label noch auf der Karte
+ *   'soon'     endet in höchstens 3 Tagen
+ *   'active'   läuft
+ *   'nodate'   Label, aber kein Enddatum eingetragen
+ *
+ * Die Beförderungsregel (Strike-Label blockiert) bleibt unverändert.
+ */
+
+function findStrikeField() {
+
+    var fields = (state.schema && state.schema.fields) || [];
+
+    return fields.find(function (field) {
+        return field.type === 'date' && /strike/i.test(String(field.label || ''));
+    }) || null;
+}
+
+
+function isStrikeLabel(label) {
+
+    var configured = (state.promo && state.promo.strikeLabels) || [];
+
+    return configured.indexOf(label.id) !== -1 || /strike/i.test(String(label.name || ''));
+}
+
+
+function strikeInfo(item) {
+
+    var labels = (item.card.labels || []).filter(isStrikeLabel).map(function (label) {
+        return label.name || 'Strike';
+    });
+
+    var end = state.strikeField ? (item.values[state.strikeField.id] || '') : '';
+    var endDate = parseDate(end);
+
+    var days = endDate
+        ? Math.round((endDate.getTime() - getToday().getTime()) / 86400000)
+        : null;
+
+
+    // Abgelaufen und Label schon entfernt: erledigt
+    if (!labels.length && (!endDate || days < 0)) {
+        return null;
+    }
+
+
+    var status =
+        !endDate ? 'nodate' :
+        days < 0 ? 'expired' :
+        days <= 3 ? 'soon' :
+        'active';
+
+
+    return {
+        labels: labels,
+        end: endDate ? end : '',
+        days: days,
+        status: status,
+        noLabel: !labels.length
+    };
+}
+
+
+function strikeNeedsAction() {
+
+    return state.result.items.some(function (item) {
+        return item.strike && (item.strike.status === 'expired' || item.strike.status === 'nodate' || item.strike.noLabel);
+    });
+}
+
+
+function strikeText(strike) {
+
+    if (strike.status === 'nodate') {
+        return 'Enddatum fehlt';
+    }
+
+    var days = Math.abs(strike.days);
+
+    if (strike.status === 'expired') {
+        return 'seit ' + plural(days, 'Tag', 'Tagen') + ' abgelaufen';
+    }
+
+    if (days === 0) {
+        return 'endet heute';
+    }
+
+    return strike.status === 'soon'
+        ? 'endet in ' + plural(days, 'Tag', 'Tagen')
+        : 'noch ' + plural(days, 'Tag', 'Tage');
+}
+
+
+function renderStrikes() {
+
+    var order = { expired: 0, nodate: 1, soon: 2, active: 3 };
+
+    var items = visibleItems('strike').sort(function (a, b) {
+        return (
+            order[a.strike.status] - order[b.strike.status] ||
+            (a.strike.days == null ? 0 : a.strike.days) - (b.strike.days == null ? 0 : b.strike.days) ||
+            String(a.card.name).localeCompare(String(b.card.name), 'de')
+        );
+    });
+
+
+    var fieldHint = state.strikeField
+        ? ''
+        : '<div class="notice"><p><strong>Kein Strike-Feld gefunden.</strong> Lege unter CT Fields → Felder eine Kategorie vom Typ „Datum“ an, die „Strike“ im Namen trägt. Bis dahin zeigt diese Liste nur die Strike-Labels ohne Enddatum.</p></div>';
+
+
+    return (
+        viewHead('Strikes', 'Wer einen Strike hat und bis wann. Abgelaufene zuerst: dort Label und Datum auf der Karte entfernen.') +
+        fieldHint +
+        '<section class="panel">' +
+        (items.length
+            ? items.map(strikeEntry).join('')
+            : '<div class="empty">' + (state.search ? 'Niemand passt zu „' + h(state.search) + '“.' : 'Gerade hat niemand einen Strike.') + '</div>') +
+        '</section>'
+    );
+}
+
+
+function strikeEntry(item) {
+
+    var strike = item.strike;
+
+    var kind =
+        strike.status === 'expired' ? 'block' :
+        strike.status === 'active' ? 'info' :
+        'wait';
+
+    var side = strike.labels.map(function (name) {
+        return tag(name, 'block');
+    });
+
+    side.push(tag(strikeText(strike), kind));
+
+    if (strike.noLabel) {
+        side.push(tag('Label fehlt', 'wait', 'Enddatum eingetragen, aber kein Strike-Label auf der Karte'));
+    }
+
+
+    return (
+        '<div class="entry clickable" data-card="' + h(item.card.id) + '" role="button" tabindex="0">' +
+            '<span class="entry-name">' + h(item.card.name) +
+                (item.ctId ? '<span class="entry-id">' + h(item.ctId) + '</span>' : '') + '</span>' +
+            '<span class="entry-what">' + h(rankLabel(item.rankId) || item.list.name.replace(/↓/g, '').trim()) +
+                (strike.end ? ', bis ' + h(formatDate(strike.end)) : '') + '</span>' +
+            '<span class="entry-side">' + side.join('') + '</span>' +
+        '</div>'
+    );
+}
+
+
 function renderData() {
 
     var items = visibleItems('data').sort(function (a, b) {
@@ -3888,6 +4064,7 @@ var PEOPLE_FILTERS = [
     ['soon', 'Bald möglich'],
     ['blocked', 'Blockiert'],
     ['test', 'Testzeit'],
+    ['strike', 'Strike'],
     ['data', 'Datenfehler']
 ];
 
@@ -3921,7 +4098,12 @@ function promotionCell(item) {
 
     if (promotion.status === 'blocked') {
         head = promotion.reasons.filter(function (r) { return r.type !== 'wait' && r.type !== 'full'; })
-            .map(function (r) { return tag(r.type === 'strike' ? 'Strike: ' + r.text : r.text, r.type === 'test' ? 'info' : 'block'); })
+            .map(function (r) {
+                var text = r.type === 'strike'
+                    ? 'Strike: ' + r.text + (item.strike && item.strike.end ? ' bis ' + shortDate(item.strike.end) : '')
+                    : r.text;
+                return tag(text, r.type === 'test' ? 'info' : 'block');
+            })
             .join(' ');
         if (promotion.missingTrainings.length) {
             sub = 'Offen: ' + promotion.missingTrainings.join(', ');
@@ -4933,6 +5115,12 @@ function load() {
     .then(function (result) {
 
         state.ladder = buildLadder(result, cards, lists);
+
+        state.strikeField = findStrikeField();
+
+        result.items.forEach(function (item) {
+            item.strike = strikeInfo(item);
+        });
         state.result = result;
         state.lastUpdated = new Date();
 
@@ -4943,6 +5131,11 @@ function load() {
         els.updated.textContent = 'Stand ' + formatTime(state.lastUpdated);
 
         render();
+
+        // Mitgliederzahlen in "Allgemeines" mitziehen
+        if (typeof window.ctHeadcountRun === 'function') {
+            window.ctHeadcountRun(t);
+        }
     })
 
     .catch(function (error) {

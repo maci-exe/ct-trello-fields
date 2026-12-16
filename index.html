@@ -16,9 +16,17 @@
     configScript.src = './config.js?v=' + version;
 
     configScript.onload = function () {
-        var powerupScript = document.createElement('script');
-        powerupScript.src = './powerup.js?v=' + version;
-        document.body.appendChild(powerupScript);
+        var headcountScript = document.createElement('script');
+        headcountScript.src = './headcount.js?v=' + version;
+
+        // powerup.js auch laden, falls headcount.js fehlt
+        headcountScript.onload = headcountScript.onerror = function () {
+            var powerupScript = document.createElement('script');
+            powerupScript.src = './powerup.js?v=' + version;
+            document.body.appendChild(powerupScript);
+        };
+
+        document.body.appendChild(headcountScript);
     };
 
     document.body.appendChild(configScript);

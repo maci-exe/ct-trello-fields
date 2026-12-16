@@ -942,9 +942,16 @@ tr.action-row .action { margin-top: 0; }
     configScript.src = './config.js?v=' + version;
 
     configScript.onload = function () {
-        var dashboardScript = document.createElement('script');
-        dashboardScript.src = './dashboard.js?v=' + version;
-        document.body.appendChild(dashboardScript);
+        var headcountScript = document.createElement('script');
+        headcountScript.src = './headcount.js?v=' + version;
+
+        headcountScript.onload = headcountScript.onerror = function () {
+            var dashboardScript = document.createElement('script');
+            dashboardScript.src = './dashboard.js?v=' + version;
+            document.body.appendChild(dashboardScript);
+        };
+
+        document.body.appendChild(headcountScript);
     };
 
     document.body.appendChild(configScript);

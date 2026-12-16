@@ -86,6 +86,14 @@ window.TrelloPowerUp.initialize({
     // ==================================================
     'card-badges': function (t) {
 
+        /*
+         * Mitgliederzahlen in "Allgemeines" nachziehen
+         * (siehe headcount.js, läuft gebündelt nach ein paar Sekunden).
+         */
+        if (typeof window.ctHeadcountSchedule === 'function') {
+            window.ctHeadcountSchedule(t);
+        }
+
         return Promise.all([
 
             t.get(
