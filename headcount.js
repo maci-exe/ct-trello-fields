@@ -13,7 +13,8 @@
  * Zählregeln:
  *   Mitglieder:     Lance Corporal bis Commander, ohne Interessenten.
  *                   Commander zählt höchstens einmal (wie im CT Overview).
- *   Untereinheiten: Feld "Untereinheit" der Mitglieder.
+ *   Untereinheiten: Feld "Untereinheit" der Mitglieder, inkl. Leitung und
+ *                   stellv. Leitung ("RB Leitung" zählt bei Rancor Battalion).
  *                   Major und Commander belegen keinen Slot.
  *
  * Läuft im Hintergrund, solange jemand mit Schreibzugriff
@@ -64,6 +65,46 @@
         }
 
         return data || {};
+    }
+
+
+    /*
+     * Titel "Rancor Battalion" -> Kürzel "rb",
+     * "Muunilinst 10" -> "m10", "Tactical Combat Instructor" -> "tci".
+     */
+
+    function abbreviation(label) {
+
+        return label.split(' ').map(function (word) {
+            return /^\d+$/.test(word) ? word : word.charAt(0);
+        }).join('');
+    }
+
+
+    function slug(text) {
+
+        return normalize(text).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    }
+
+
+    /*
+     * Gehört die Untereinheit-Option zur Titelkarte?
+     * Passt auf den vollen Namen, die Options-ID oder das Kürzel –
+     * inklusive "RB Leitung", "RB stellv. Leitung" usw.
+     */
+
+    function optionMatchesTitle(option, titleLabel) {
+
+        var name = normalize(String(option.label || '').replace(/[^\p{L}\p{N}\s.]/gu, ''));
+        var firstWord = name.split(' ')[0];
+        var short = abbreviation(titleLabel);
+
+        return (
+            name === titleLabel ||
+            name.indexOf(titleLabel + ' ') === 0 ||
+            option.id === slug(titleLabel) ||
+            firstWord === short
+        );
     }
 
 
@@ -159,13 +200,15 @@
 
             } else {
 
-                var option = unitOptions.find(function (item) {
-                    return normalize(item.label) === label || normalize(item.id) === label;
+                var group = unitOptions.filter(function (item) {
+                    return optionMatchesTitle(item, label);
                 });
 
-                if (option) {
-                    count = unitCounts[option.id] || 0;
-                    kind = option.id;
+                if (group.length) {
+                    count = group.reduce(function (sum, item) {
+                        return sum + (unitCounts[item.id] || 0);
+                    }, 0);
+                    kind = group.map(function (item) { return item.id; }).join(',');
                 }
             }
 
