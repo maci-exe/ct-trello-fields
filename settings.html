@@ -354,6 +354,75 @@ button.mod-primary:hover { background: var(--ready); filter: brightness(1.08); }
 .panel-body { padding: 0 16px 16px; }
 
 
+/* ---------- Sicherung ---------- */
+
+.backup-info { margin: 0 0 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.backup-info:empty { display: none; }
+
+.backup-text {
+    display: block;
+    width: 100%;
+    min-height: 120px;
+    margin: 0 0 10px;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--raised);
+    color: var(--text);
+    font: 12px/1.45 Consolas, "Cascadia Mono", monospace;
+    resize: vertical;
+    box-sizing: border-box;
+}
+
+.backup-import { display: grid; gap: 10px; }
+.backup-import input[type="file"] { font: 13px var(--font-body); color: var(--muted); }
+
+.backup-message {
+    margin: 0 0 16px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    background: var(--info-bg);
+    color: var(--info);
+}
+.backup-message.error { background: var(--block-bg); color: var(--block); }
+.backup-message.ok { background: var(--ready-bg); color: var(--ready); }
+
+.backup-source { margin: 16px 0 8px; color: var(--muted); font-size: 13px; }
+
+.backup-rows { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+
+.backup-row {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 12px 14px;
+    cursor: pointer;
+}
+.backup-row + .backup-row { border-top: 1px solid var(--line-soft); }
+.backup-row.is-off { cursor: default; color: var(--muted); }
+.backup-row input { margin-top: 3px; }
+
+.backup-row-main { display: grid; gap: 4px; }
+.backup-row-title { font-weight: 600; }
+.backup-row-notes { font-size: 12px; line-height: 1.5; color: var(--muted); }
+
+.backup-row .pill {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    vertical-align: 1px;
+}
+.pill.ok { background: var(--ready-bg); color: var(--ready); }
+.pill.diff { background: var(--wait-bg); color: var(--wait); }
+.pill.muted { background: var(--raised); color: var(--faint); }
+
+.backup-actions { margin-top: 12px; }
+
+
 /* ---------- Felder: Kategorien ---------- */
 
 .field-card {
@@ -807,6 +876,13 @@ select.color-select { padding-left: 16px; }
 
             </div>
 
+            <div class="nav-group">Daten</div>
+
+            <button type="button" class="nav" data-tab="backup">
+                <svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/></svg>
+                <span>Sicherung</span>
+            </button>
+
         </nav>
 
         <div class="side-foot">
@@ -924,6 +1000,51 @@ select.color-select { padding-left: 16px; }
 
             </section>
 
+            <!-- ================= SICHERUNG ================= -->
+
+            <section data-view="backup" hidden>
+
+                <div class="view-head">
+                    <h2>Sicherung</h2>
+                    <p>Felder, Beförderungskriterien und Forumstext-Vorlage als Datei sichern oder aus einer Datei übernehmen. Kartenwerte, Karten und Checklisten sind nicht enthalten.</p>
+                </div>
+
+                <div id="backupMessage" class="backup-message" hidden></div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <div>
+                            <h3>Exportieren</h3>
+                            <p>Lädt den gespeicherten Stand als .json-Datei herunter.</p>
+                        </div>
+                        <button type="button" class="mod-primary" id="backupExportButton">Einstellungen exportieren</button>
+                    </div>
+                    <div class="panel-body">
+                        <p id="backupExportInfo" class="backup-info"></p>
+                        <textarea id="backupExportText" class="backup-text" readonly hidden></textarea>
+                        <button type="button" id="backupCopyButton" hidden>Text kopieren</button>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <div>
+                            <h3>Importieren</h3>
+                            <p>Datei wählen oder Inhalt einfügen. Vor dem Übernehmen siehst du, was sich ändert, und wählst die Bereiche aus.</p>
+                        </div>
+                    </div>
+                    <div class="panel-body">
+                        <div class="backup-import">
+                            <input type="file" id="backupFile" accept=".json,application/json">
+                            <textarea id="backupImportText" class="backup-text" placeholder="…oder den Inhalt der Sicherungsdatei hier einfügen"></textarea>
+                            <div><button type="button" id="backupCheckButton">Prüfen</button></div>
+                        </div>
+                        <div id="backupPreview"></div>
+                    </div>
+                </div>
+
+            </section>
+
         </div>
 
 
@@ -960,6 +1081,14 @@ select.color-select { padding-left: 16px; }
     configScript.onload = function () {
         var settingsScript = document.createElement('script');
         settingsScript.src = './settings.js?v=' + version;
+
+        // Sicherung (Export/Import) nach den Einstellungen laden
+        settingsScript.onload = function () {
+            var backupScript = document.createElement('script');
+            backupScript.src = './backup.js?v=' + version;
+            document.body.appendChild(backupScript);
+        };
+
         document.body.appendChild(settingsScript);
     };
 

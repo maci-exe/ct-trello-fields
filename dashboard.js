@@ -4637,7 +4637,7 @@ function applyRankToDescription(desc, cardId, fromId, toId, todayIso) {
 
         var join = DESC_JOIN.exec(line);
 
-        if (join && !/\d/.test(join[2])) {
+        if (join && !/\d{1,2}\.\d{1,2}\.\d{2,4}/.test(join[2])) {
             change.j = join[2];
             lines[index] = join[1] + ' ' + germanDate(cardCreatedIso(cardId));
             return;

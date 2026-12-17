@@ -42,6 +42,12 @@
         'commander'
     ];
 
+    // Neue Karten (z. B. aus der Vorlage) werden auch hier erkannt
+    var NEWCOMER_LISTS = ['interessenten', 'interesenten'];
+
+    // Nur Karten, die höchstens so alt sind, gelten als neu
+    var NEWCOMER_DAYS = 7;
+
     // Diese Ränge belegen keinen Untereinheiten-Slot
     var NO_UNIT_SLOT = ['major', 'commander'];
 
@@ -223,6 +229,69 @@
         }
 
         return all.slice(0, first).concat([block], all.slice(last + 1)).join('\n');
+    }
+
+
+    /*
+     * Neue Karten (höchstens 7 Tage alt, z. B. aus der Vorlage erstellt):
+     *   - "Aufgenommen am:" ohne echtes Datum (leer oder "XX.XX.2026")
+     *     -> Erstellungsdatum der Karte
+     *   - Feld "Letzte Beförderung" leer -> Erstellungsdatum
+     * Das Erstellungsdatum steckt in den ersten 8 Zeichen der Karten-ID.
+     * Karten mit "Vorlage" im Namen werden übersprungen.
+     */
+
+    var JOIN_LINE = /^(\s*[-*+]\s*Aufgenommen am\s*:)[ \t]*(.*)$/;
+    var REAL_DATE = /\d{1,2}\.\d{1,2}\.\d{2,4}/;
+
+    function createdAt(cardId) {
+        var seconds = parseInt(String(cardId).slice(0, 8), 16);
+        return seconds ? new Date(seconds * 1000) : null;
+    }
+
+    function pad(number) {
+        return String(number).padStart(2, '0');
+    }
+
+    function newcomerPlan(cards, values, now) {
+
+        var result = [];
+
+        cards.forEach(function (card) {
+
+            var created = createdAt(card.id);
+
+            if (!created || now - created.getTime() > NEWCOMER_DAYS * 86400000 || /vorlage/i.test(card.name || '')) {
+                return;
+            }
+
+            var german = pad(created.getDate()) + '.' + pad(created.getMonth() + 1) + '.' + created.getFullYear();
+            var iso = created.getFullYear() + '-' + pad(created.getMonth() + 1) + '-' + pad(created.getDate());
+
+            var desc = card.desc || '';
+            var changed = false;
+
+            var lines = desc.split('\n').map(function (line) {
+                var match = JOIN_LINE.exec(line);
+                if (match && !REAL_DATE.test(match[2])) {
+                    changed = true;
+                    return match[1] + ' ' + german;
+                }
+                return line;
+            });
+
+            var promotion = (values[card.id] || {}).promotion ? '' : iso;
+
+            if (changed || promotion) {
+                result.push({
+                    cardId: card.id,
+                    newDesc: changed ? lines.join('\n') : null,
+                    promotion: promotion
+                });
+            }
+        });
+
+        return result;
     }
 
 
@@ -435,8 +504,10 @@
                 return [];
             }
 
+            // Mitglieder + Interessenten (für neue Karten)
             var members = cards.filter(function (card) {
-                return MEMBER_LISTS.indexOf(normalize((lists.find(function (l) { return l.id === card.idList; }) || {}).name)) !== -1;
+                var list = normalize((lists.find(function (l) { return l.id === card.idList; }) || {}).name);
+                return MEMBER_LISTS.indexOf(list) !== -1 || NEWCOMER_LISTS.indexOf(list) !== -1;
             });
 
             var values = {};
@@ -454,7 +525,35 @@
                     return (item.newName !== item.name || item.newDesc !== item.desc) && lastWritten[item.cardId] !== key;
                 });
 
-                return changes.reduce(function (chain, item) {
+                // Neue Karten: Aufgenommen am + Letzte Beförderung
+                var fresh = newcomerPlan(members, values, Date.now());
+
+                return fresh.reduce(function (chain, item) {
+                    return chain.then(function () {
+
+                        var steps = [];
+
+                        if (item.newDesc !== null && lastWritten['join:' + item.cardId] !== item.newDesc) {
+                            steps.push(updateCard(info.token, item.cardId, { desc: item.newDesc }).then(function () {
+                                lastWritten['join:' + item.cardId] = item.newDesc;
+                            }));
+                        }
+
+                        if (item.promotion) {
+                            var next = {};
+                            Object.keys(values[item.cardId] || {}).forEach(function (key) {
+                                next[key] = values[item.cardId][key];
+                            });
+                            next.promotion = item.promotion;
+                            steps.push(t.set(item.cardId, 'shared', 'characterData', { v: 2, values: next }));
+                        }
+
+                        return Promise.all(steps);
+                    });
+                }, Promise.resolve())
+
+                .then(function () {
+                    return changes.reduce(function (chain, item) {
                     return chain.then(function () {
 
                         var params = {};
@@ -475,6 +574,7 @@
 
                 .then(function () {
                     return changes;
+                });
                 });
             });
         })
@@ -524,6 +624,7 @@
 
 
     window.ctHeadcountPlan = plan;
+    window.ctNewcomerPlan = newcomerPlan;
     window.ctHeadcountRun = run;
     window.ctHeadcountSchedule = schedule;
 
