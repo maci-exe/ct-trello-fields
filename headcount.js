@@ -17,6 +17,9 @@
  *                   stellv. Leitung ("RB Leitung" zählt bei Rancor Battalion).
  *                   Major und Commander belegen keinen Slot.
  *
+ * Untereinheiten-Karten bekommen zusätzlich die Besetzungsliste
+ * in der Beschreibung (Leitung, Stellv. Leitung, Mitglieder, Vakant).
+ *
  * Läuft im Hintergrund, solange jemand mit Schreibzugriff
  * (CT Fields → Schreibzugriff erlaubt) das Board offen hat.
  * Geschrieben wird nur, wenn sich die Zahl geändert hat.
@@ -109,6 +112,121 @@
 
 
     /*
+     * Kartenname -> Name für die Besetzungsliste
+     *   "Novaris (Gollner)"     -> "Novaris"
+     *   "Able-3333 | Cooldown"  -> "Cooldown"
+     */
+
+    function shortName(cardName) {
+
+        var name = String(cardName || '');
+
+        if (name.indexOf('|') !== -1) {
+            name = name.slice(name.lastIndexOf('|') + 1);
+        }
+
+        return name.replace(/\s*\([^)]*\)\s*$/, '').trim() || String(cardName || '').trim();
+    }
+
+
+    function optionRole(option) {
+
+        var name = normalize(option.label);
+
+        if (/leitung$/.test(name)) {
+            return /stellv/.test(name) ? 'deputy' : 'lead';
+        }
+
+        return 'member';
+    }
+
+
+    /*
+     * Besetzungsliste einer Untereinheit, genau "max" Zeilen
+     * (mehr nur, wenn die Einheit überbelegt ist):
+     *
+     *   **Leitung:** Name            (oder Vakant)
+     *   **Stellv. Leitung:** Name    (oder Vakant, nur wenn es die Option gibt)
+     *   **Mitglied:** Name           (nach Rang absteigend, dann Name)
+     *   **Mitglied:** Vakant         (restliche Plätze)
+     *
+     * Major und Commander stehen nicht drin (belegen keinen Slot).
+     */
+
+    function rosterLines(group, unitPeople, max) {
+
+        var people = { lead: [], deputy: [], member: [] };
+        var hasRole = { lead: false, deputy: false, member: false };
+
+        group.forEach(function (option) {
+            var role = optionRole(option);
+            hasRole[role] = true;
+            people[role] = people[role].concat(unitPeople[option.id] || []);
+        });
+
+        Object.keys(people).forEach(function (role) {
+            people[role].sort(function (a, b) {
+                return b.rank - a.rank || a.name.localeCompare(b.name, 'de');
+            });
+        });
+
+        var lines = [];
+
+        function add(label, list, show) {
+            if (list.length) {
+                list.forEach(function (person) {
+                    lines.push('**' + label + ':** ' + person.name);
+                });
+            } else if (show) {
+                lines.push('**' + label + ':** Vakant');
+            }
+        }
+
+        add('Leitung', people.lead, hasRole.lead);
+        add('Stellv. Leitung', people.deputy, hasRole.deputy);
+        add('Mitglied', people.member, false);
+
+        while (lines.length < max) {
+            lines.push('**Mitglied:** Vakant');
+        }
+
+        return lines;
+    }
+
+
+    var ROSTER_LINE = /^\s*\**\s*(Leitung|Stellv\.?\s*Leitung|Mitglied)\s*:/i;
+
+    /*
+     * Ersetzt nur den Block mit Leitung/Mitglied-Zeilen.
+     * Text davor und danach bleibt. Leere Beschreibung -> nur die Liste.
+     * Beschreibung mit anderem Text, aber ohne Liste -> Liste darunter.
+     */
+
+    function updateRoster(desc, lines) {
+
+        var block = lines.join('\n\n');
+        var all = desc.split('\n');
+        var first = -1;
+        var last = -1;
+
+        all.forEach(function (line, index) {
+            if (ROSTER_LINE.test(line)) {
+                if (first === -1) {
+                    first = index;
+                }
+                last = index;
+            }
+        });
+
+        if (first === -1) {
+            return desc.trim() ? desc.replace(/\s+$/, '') + '\n\n' + block : block;
+        }
+
+        return all.slice(0, first).concat([block], all.slice(last + 1)).join('\n');
+    }
+
+
+    /*
      * Reine Rechnung, ohne Trello-Zugriff (testbar).
      *
      * cards:  [{ id, name, idList }]
@@ -139,6 +257,7 @@
         var memberCount = 0;
         var commanderCounted = false;
         var unitCounts = {};
+        var unitPeople = {};   // optionId -> [{ name, rank }]
 
         cards.forEach(function (card) {
 
@@ -171,6 +290,10 @@
 
             if (unitId) {
                 unitCounts[unitId] = (unitCounts[unitId] || 0) + 1;
+                (unitPeople[unitId] = unitPeople[unitId] || []).push({
+                    name: shortName(card.name),
+                    rank: MEMBER_LISTS.indexOf(list)
+                });
             }
         });
 
@@ -212,12 +335,24 @@
                 }
             }
 
+            var max = parseInt(match[3].replace(/[^0-9]/g, ''), 10) || 0;
+            var newDesc = card.desc;
+
+            if (count !== null && kind !== 'members') {
+                newDesc = updateRoster(card.desc || '', rosterLines(group, unitPeople, max));
+            }
+
             if (count === null) {
                 return;
             }
 
             result.push({
                 cardId: card.id,
+                label: match[4].trim(),
+                max: max,
+                color: kind !== 'members' && group && group[0] ? group[0].color : null,
+                desc: card.desc,
+                newDesc: newDesc,
                 name: card.name,
                 newName: card.name.replace(TITLE_PATTERN, function (all, a, old, b, rest) {
                     return a + count + b + rest;
@@ -231,11 +366,15 @@
     }
 
 
-    function renameCard(token, cardId, name) {
+    function updateCard(token, cardId, params) {
+
+        var query = Object.keys(params).map(function (key) {
+            return encodeURIComponent(key) + '=' + encodeURIComponent(params[key]);
+        });
 
         var url =
             'https://api.trello.com/1/cards/' + encodeURIComponent(cardId) +
-            '?name=' + encodeURIComponent(name) +
+            '?' + query.join('&') +
             '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
             '&token=' + encodeURIComponent(token);
 
@@ -271,7 +410,7 @@
 
         return Promise.all([
             ctRestGetTokenInfo(t),
-            t.cards('id', 'name', 'idList'),
+            t.cards('id', 'name', 'idList', 'desc'),
             t.lists('id', 'name'),
             t.get('board', 'shared', 'ctSchema', null)
         ])
@@ -311,13 +450,25 @@
             .then(function () {
 
                 var changes = plan(cards, lists, values, schema).filter(function (item) {
-                    return item.newName !== item.name && lastWritten[item.cardId] !== item.newName;
+                    var key = item.newName + '\u0000' + item.newDesc;
+                    return (item.newName !== item.name || item.newDesc !== item.desc) && lastWritten[item.cardId] !== key;
                 });
 
                 return changes.reduce(function (chain, item) {
                     return chain.then(function () {
-                        return renameCard(info.token, item.cardId, item.newName).then(function () {
-                            lastWritten[item.cardId] = item.newName;
+
+                        var params = {};
+
+                        if (item.newName !== item.name) {
+                            params.name = item.newName;
+                        }
+
+                        if (item.newDesc !== item.desc) {
+                            params.desc = item.newDesc;
+                        }
+
+                        return updateCard(info.token, item.cardId, params).then(function () {
+                            lastWritten[item.cardId] = item.newName + '\u0000' + item.newDesc;
                         });
                     });
                 }, Promise.resolve())

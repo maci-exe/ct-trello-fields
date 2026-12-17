@@ -1569,20 +1569,16 @@ function buildResult(
             // UNTEREINHEITEN
             // ==================================================
 
+            // Major und Commander belegen keinen Untereinheiten-Slot,
+            // Interessenten zählen nicht mit
             if (
-                unitId
-
-                &&
-
-                unitMap[
-                    unitId
-                ]
+                unitId &&
+                unitMap[unitId] &&
+                isMember &&
+                listName !== 'major' &&
+                listName !== 'commander'
             ) {
-
-                unitMap[
-                    unitId
-                ].count++;
-
+                unitMap[unitId].count++;
             }
 
 
@@ -3338,19 +3334,27 @@ function renderStart() {
         '</div></section>';
 
 
-    var units = (state.result.units || []).filter(function (unit) { return unit.count > 0; });
+    var titled = (state.headcount || []).filter(function (entry) { return entry.kind !== 'members'; });
 
-    var max = Math.max.apply(null, units.map(function (unit) { return unit.count; }).concat([1]));
+    var units = titled.length
+        ? titled.map(function (entry) {
+            return { label: entry.label, count: entry.count, limit: entry.max, color: entry.color };
+        })
+        : (state.result.units || []).filter(function (unit) { return unit.count > 0; });
+
+    var max = Math.max.apply(null, units.map(function (unit) { return unit.limit || unit.count; }).concat([1]));
 
     var unitPanel =
-        '<section class="panel"><div class="panel-head"><h3>Untereinheiten</h3></div>' +
+        '<section class="panel"><div class="panel-head"><div><h3>Untereinheiten</h3>' +
+        (titled.length ? '<p>Belegte Plätze laut „Allgemeines“. Major und Commander zählen nicht.</p>' : '') +
+        '</div></div>' +
         (units.length
             ? '<div class="unit-list">' + units.map(function (unit) {
                 return (
                     '<div class="unit-line" style="--rank-color:' + h(getCtColorHex(unit.color)) + '">' +
                         '<span>' + h(unit.label) + '</span>' +
-                        '<span class="meter"><span style="width:' + Math.round(unit.count / max * 100) + '%"></span></span>' +
-                        '<b>' + unit.count + '</b>' +
+                        '<span class="meter"><span style="width:' + Math.min(100, Math.round(unit.count / (unit.limit || max) * 100)) + '%"></span></span>' +
+                        '<b>' + (unit.limit ? unit.count + '/' + unit.limit : unit.count) + '</b>' +
                     '</div>'
                 );
             }).join('') + '</div>'
@@ -5460,6 +5464,15 @@ function load() {
         state.ladder = buildLadder(result, cards, lists);
 
         state.strikeField = findStrikeField();
+
+        // Untereinheiten wie in "Allgemeines" (Zahl/Maximum aus den Kartentiteln)
+        var valuesById = {};
+        result.items.forEach(function (item) {
+            valuesById[item.card.id] = item.values;
+        });
+        state.headcount = typeof window.ctHeadcountPlan === 'function'
+            ? window.ctHeadcountPlan(cards, lists, valuesById, state.schema)
+            : [];
 
         result.items.forEach(function (item) {
             item.strike = strikeInfo(item);
