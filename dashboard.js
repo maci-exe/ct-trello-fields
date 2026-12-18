@@ -2342,6 +2342,7 @@ var DEFAULT_TEMPLATE = {
     tv: '[*] {rang} {name} erhält eine Verlängerung der Testzeit bis zum {testzeit}',
     tn: '[*] {rangAlt} {name} hat die Testzeit nicht bestanden und wurde zum {rangNeu} degradiert',
     d: '[*] {rangAlt} {name} wurde zum {rangNeu} degradiert',
+    s: '[~] {rangKurz} {name} erhält seinen {strike} wegen {grund}',
     f: '[/list]'
 };
 
@@ -3949,7 +3950,8 @@ function strikeInfo(item) {
         end: endDate ? end : '',
         days: days,
         status: status,
-        noLabel: !labels.length
+        noLabel: !labels.length,
+        reason: item.values.strikeReason || ''
     };
 }
 
@@ -4014,7 +4016,7 @@ function strikeHistory(item) {
         }
 
         var dates = match[2].match(/\d{1,2}\.\d{1,2}\.\d{4}/g) || [];
-        var expiredMatch = /abgelaufen am\s*(\d{1,2}\.\d{1,2}\.\d{4})/i.exec(match[2]);
+        var expiredMatch = /(abgelaufen|ersetzt) am\s*(\d{1,2}\.\d{1,2}\.\d{4})/i.exec(match[2]);
         var hasStart = !/^\s*bis/i.test(match[2]) && dates.length >= 2;
 
         result.push({
@@ -4022,8 +4024,9 @@ function strikeHistory(item) {
             label: match[1].trim(),
             start: hasStart ? germanToIso(dates[0]) : '',
             end: germanToIso(hasStart ? dates[1] : dates[0]),
-            expiredOn: expiredMatch ? germanToIso(expiredMatch[1]) : '',
-            note: match[2].replace(/^[^,]*?\d{4}(\s*bis\s*\d{1,2}\.\d{1,2}\.\d{4})?/, '').replace(/\(abgelaufen am[^)]*\)/i, '').replace(/^[\s,;–-]+/, '').trim()
+            expiredOn: expiredMatch ? germanToIso(expiredMatch[2]) : '',
+            endedHow: expiredMatch ? expiredMatch[1].toLowerCase() : '',
+            note: match[2].replace(/^[^,]*?\d{4}(\s*bis\s*\d{1,2}\.\d{1,2}\.\d{4})?/, '').replace(/\((abgelaufen|ersetzt) am[^)]*\)/ig, '').replace(/^[\s,;–-]+/, '').trim()
         });
     });
 
@@ -4104,7 +4107,7 @@ function renderStrikeHistory() {
                 '</span>' +
                 '<span class="entry-side">' +
                     tag(entry.label, running ? 'block' : '') +
-                    (running ? tag('läuft', 'info') : tag(entry.expiredOn ? 'abgelaufen am ' + formatDate(entry.expiredOn) : 'abgelaufen', '')) +
+                    (running ? tag('läuft', 'info') : tag(entry.expiredOn ? entry.endedHow + ' am ' + formatDate(entry.expiredOn) : 'abgelaufen', '')) +
                 '</span>' +
             '</div>'
         );
@@ -4178,7 +4181,8 @@ function strikeEntry(item) {
             '<span class="entry-name">' + h(item.card.name) +
                 (item.ctId ? '<span class="entry-id">' + h(item.ctId) + '</span>' : '') + '</span>' +
             '<span class="entry-what">' + h(rankLabel(item.rankId) || item.list.name.replace(/↓/g, '').trim()) +
-                (strike.end ? ', bis ' + h(formatDate(strike.end)) : '') + '</span>' +
+                (strike.end ? ', bis ' + h(formatDate(strike.end)) : '') +
+                (strike.reason ? '<span class="entry-detail quiet">Grund: ' + h(strike.reason) + '</span>' : '') + '</span>' +
             '<span class="entry-side">' + side.join('') + '</span>' +
         '</div>'
     );
@@ -4312,6 +4316,8 @@ function rankButtons(item) {
     if (rankChoices(item, 'down').length) {
         buttons += '<button type="button" class="btn btn-small" data-rank-open="down" data-id="' + id + '" aria-pressed="' + (open === 'down') + '">Degradieren</button>';
     }
+
+    buttons += '<button type="button" class="btn btn-small" data-strike-open="' + id + '">Strike</button>';
 
     return buttons ? '<div class="row-actions">' + buttons + '</div>' : '';
 }
@@ -4474,7 +4480,10 @@ function fillTemplate(text, entry) {
         rangNeuKurz: abbr(entry.r),
         rangKurz: abbr(entry.r),
         testzeit: entry.tu ? formatDate(entry.tu) : '',
-        datum: entry.d ? formatDate(entry.d) : ''
+        datum: entry.d ? formatDate(entry.d) : '',
+        strike: entry.sl || '',
+        grund: entry.sg || '',
+        bis: entry.se ? formatDate(entry.se) : ''
     };
 
     return String(text || '').replace(/\{(\w+)\}/g, function (match, key) {
@@ -4514,7 +4523,7 @@ function renderForum() {
     var log = state.forumLog;
     var tpl = state.template;
 
-    var kindLabel = { p: 'Beförderung', d: 'Degradierung', tb: 'Testzeit bestanden', tn: 'Testzeit nicht bestanden', tv: 'Testzeit verlängert' };
+    var kindLabel = { p: 'Beförderung', d: 'Degradierung', tb: 'Testzeit bestanden', tn: 'Testzeit nicht bestanden', tv: 'Testzeit verlängert', s: 'Strike' };
 
 
     var textPanel =
@@ -4568,9 +4577,11 @@ function renderForum() {
             field('tb', 'Testzeit bestanden') +
             field('tn', 'Testzeit nicht bestanden') +
             field('tv', 'Testzeit verlängert') +
+            field('s', 'Strike') +
             field('f', 'Letzte Zeile') +
             '<p class="tpl-help">Platzhalter: <code>{name}</code> <code>{rangAlt}</code> <code>{rangNeu}</code> <code>{rang}</code> ' +
-            '<code>{rangAltKurz}</code> <code>{rangNeuKurz}</code> <code>{testzeit}</code> <code>{datum}</code>. ' +
+            '<code>{rangAltKurz}</code> <code>{rangNeuKurz}</code> <code>{rangKurz}</code> <code>{testzeit}</code> <code>{datum}</code>, ' +
+            'beim Strike zusätzlich <code>{strike}</code> <code>{grund}</code> <code>{bis}</code>. ' +
             'Kurzformen nutzen die Kürzel aus den Beförderungskriterien, z. B. SGT.</p>' +
             '<div class="action-buttons">' +
                 '<button type="button" class="btn" data-save-tpl>Vorlage speichern</button>' +
@@ -5226,6 +5237,318 @@ function askWarnings(title, warnings, yesLabel, kind) {
 }
 
 
+// ======================================================
+// STRIKE VERGEBEN (Personal)
+// ======================================================
+
+var STRIKE_LEVELS = [1, 2, 3];
+
+var STRIKE_HINT = {
+    1: 'Verwarnung. In begründeten Einzelfällen optional mit Degradierung (§8.1).',
+    2: 'Hat grundsätzlich eine Degradierung zur Folge (§8.2).',
+    3: 'Hat zwingend den Ausschluss aus der Einheit zur Folge (§8.3).'
+};
+
+
+// Label für Stufe 1/2/3: bevorzugt die in den Einstellungen gewählten Strike-Labels
+function strikeLabelFor(level) {
+
+    var pattern = new RegExp('^\\s*' + level + '\\.?\\s*strike', 'i');
+    var chosen = (state.promo && state.promo.strikeLabels) || [];
+    var labels = (state.boardLabels || []).filter(function (label) { return pattern.test(label.name || ''); });
+
+    return labels.find(function (label) { return chosen.indexOf(label.id) !== -1; }) || labels[0] || null;
+}
+
+
+function currentStrikeLevel(item) {
+
+    var level = 0;
+
+    (item.card.labels || []).filter(isStrikeLabel).forEach(function (label) {
+        var match = /(\d)\.?\s*strike/i.exec(label.name || '');
+        if (match) level = Math.max(level, +match[1]);
+    });
+
+    return level;
+}
+
+
+function askStrike(item) {
+
+    return new Promise(function (resolve) {
+
+        var current = currentStrikeLevel(item);
+        var level = Math.min(3, current + 1);
+        var end = isoInDays(14);
+        var previous = document.activeElement;
+
+        var overlay = document.createElement('div');
+        overlay.className = 'confirm-overlay';
+
+        function draw(error) {
+
+            var missing = STRIKE_LEVELS.filter(function (n) { return !strikeLabelFor(n); });
+
+            overlay.innerHTML =
+                '<form novalidate class="confirm-box strike-box" role="dialog" aria-modal="true" aria-labelledby="strikeTitle">' +
+                    '<p class="confirm-kicker">Strike vergeben</p>' +
+                    '<h3 id="strikeTitle">' + h(item.card.name) + ' <span class="quiet">' + h(rankLabel(item.rankId) || '') + '</span></h3>' +
+                    (current ? '<p class="strike-current">Hat aktuell den ' + current + '. Strike' + (item.strike && item.strike.end ? ' bis ' + h(formatDate(item.strike.end)) : '') + '. Er wird ersetzt.</p>' : '') +
+                    '<div class="strike-field"><span>Stufe</span><div class="segment" role="radiogroup">' +
+                        STRIKE_LEVELS.map(function (n) {
+                            return '<button type="button" data-level="' + n + '" aria-pressed="' + (n === level) + '"' + (strikeLabelFor(n) ? '' : ' disabled title="Label fehlt auf dem Board"') + '>' + n + '. Strike</button>';
+                        }).join('') +
+                    '</div></div>' +
+                    '<p class="strike-hint">' + h(STRIKE_HINT[level]) + '</p>' +
+                    '<label class="strike-field"><span>Grund</span><input type="text" name="reason" maxlength="120" placeholder="z. B. §4.7"></label>' +
+                    '<div class="strike-field"><span>Bis</span><div class="strike-date">' +
+                        '<input type="date" name="end" value="' + h(end) + '">' +
+                        [7, 14, 30].map(function (d) { return '<button type="button" class="btn btn-small" data-days="' + d + '">' + d + ' Tage</button>'; }).join('') +
+                    '</div></div>' +
+                    (missing.length ? '<p class="action-hint">Auf dem Board fehlt ein Label für: ' + missing.map(function (n) { return n + '. Strike'; }).join(', ') + '.</p>' : '') +
+                    (error ? '<p class="action-error">' + h(error) + '</p>' : '') +
+                    '<div class="confirm-buttons">' +
+                        '<button type="button" class="btn" data-confirm-no>Abbrechen</button>' +
+                        '<button type="submit" class="btn danger">Strike vergeben</button>' +
+                    '</div>' +
+                '</form>';
+        }
+
+        function close(answer) {
+            document.removeEventListener('keydown', onKey, true);
+            overlay.remove();
+            if (previous && previous.focus) previous.focus();
+            resolve(answer);
+        }
+
+        function onKey(event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                close(null);
+            }
+        }
+
+        function readForm() {
+            var reasonInput = overlay.querySelector('input[name="reason"]');
+            var endInput = overlay.querySelector('input[name="end"]');
+            return { reason: reasonInput ? reasonInput.value : '', end: endInput ? endInput.value : end };
+        }
+
+        overlay.addEventListener('click', function (event) {
+
+            var target = event.target;
+
+            if (target === overlay || target.closest('[data-confirm-no]')) {
+                close(null);
+                return;
+            }
+
+            var levelButton = target.closest('[data-level]');
+            var daysButton = target.closest('[data-days]');
+
+            if (levelButton || daysButton) {
+                var form = readForm();
+                end = form.end;
+                if (levelButton) level = +levelButton.getAttribute('data-level');
+                if (daysButton) end = isoInDays(+daysButton.getAttribute('data-days'));
+                draw();
+                overlay.querySelector('input[name="reason"]').value = form.reason;
+            }
+        });
+
+        overlay.addEventListener('submit', function (event) {
+
+            event.preventDefault();
+
+            var form = readForm();
+            var reason = form.reason.replace(/\s+/g, ' ').trim();
+
+            if (!reason) {
+                draw('Bitte einen Grund eintragen.');
+                overlay.querySelector('input[name="end"]').value = form.end;
+                overlay.querySelector('input[name="reason"]').focus();
+                return;
+            }
+
+            if (!parseDate(form.end) || form.end < isoToday()) {
+                draw('Bitte ein Datum ab heute wählen.');
+                overlay.querySelector('input[name="reason"]').value = reason;
+                return;
+            }
+
+            if (!strikeLabelFor(level)) {
+                draw('Für den ' + level + '. Strike gibt es kein Label auf dem Board.');
+                overlay.querySelector('input[name="reason"]').value = reason;
+                return;
+            }
+
+            close({ level: level, reason: reason, end: form.end });
+        });
+
+        document.addEventListener('keydown', onKey, true);
+        draw();
+        document.body.appendChild(overlay);
+        overlay.querySelector('input[name="reason"]').focus();
+    });
+}
+
+
+function restLabel(method, cardId, labelId) {
+
+    var url = 'https://api.trello.com/1/cards/' + encodeURIComponent(cardId) + '/idLabels' +
+        (method === 'DELETE' ? '/' + encodeURIComponent(labelId) + '?' : '?value=' + encodeURIComponent(labelId) + '&') +
+        'key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) + '&token=' + encodeURIComponent(state.token);
+
+    return fetch(url, { method: method }).then(function (response) {
+        // 400 beim Hinzufügen = Label ist schon drauf, 404 beim Entfernen = schon weg
+        if (!response.ok && !(method === 'POST' && response.status === 400) && !(method === 'DELETE' && response.status === 404)) {
+            var error = new Error('Trello-API antwortet mit HTTP ' + response.status);
+            error.status = response.status;
+            throw error;
+        }
+    });
+}
+
+
+function giveStrike(item, choice) {
+
+    if (!state.canWrite || !state.token) {
+        return Promise.reject(new Error('Zum Vergeben eines Strikes fehlt der Schreibzugriff.'));
+    }
+
+    var label = strikeLabelFor(choice.level);
+    var present = (item.card.labels || []).filter(isStrikeLabel);
+    var had = present.some(function (l) { return l.id === label.id; });
+    var old = present.filter(function (l) { return l.id !== label.id; });
+    var fieldId = state.strikeField ? state.strikeField.id : null;
+    var today = germanDate(isoToday());
+    var before = {};
+
+    return Promise.all(old.map(function (l) { return restLabel('DELETE', item.card.id, l.id); }))
+
+    .then(function () {
+        return restLabel('POST', item.card.id, label.id);
+    })
+
+    .then(function () {
+        return readCardValues(item.card.id);
+    })
+
+    .then(function (values) {
+        before = { end: fieldId ? values[fieldId] || '' : '', reason: values.strikeReason || '' };
+        var next = Object.assign({}, values, { strikeReason: choice.reason });
+        if (fieldId) next[fieldId] = choice.end;
+        return writeCardValues(item.card.id, next);
+    })
+
+    .then(function () {
+        return readDescription(item.card.id);
+    })
+
+    .then(function (desc) {
+
+        var history = window.ctStrikeHistory;
+
+        if (typeof history !== 'function') {
+            return null;
+        }
+
+        var next = desc;
+
+        // alle laufenden Einträge (auch gleiche Stufe) als ersetzt markieren
+        present.forEach(function (l) {
+            next = history(next, l.name || 'Strike', '', 'replaced', today);
+        });
+
+        next = history(next, label.name, germanDate(choice.end), 'active', today, choice.reason);
+
+        return next === desc ? null : writeDescription(item.card.id, next);
+    })
+
+    .catch(function (error) {
+        state.forumError = 'Strike für ' + item.card.name + ' teilweise nicht eingetragen: ' + friendlyError(error);
+        throw error;
+    })
+
+    .then(function () {
+        return saveLog(state.forumLog.concat([{
+            k: 's',
+            c: item.card.id,
+            n: item.card.name,
+            f: item.rankId,
+            r: item.rankId,
+            d: isoToday(),
+            sl: label.name,
+            sg: choice.reason,
+            se: choice.end,
+            pv: { add: label.id, had: had ? 1 : 0, rm: old.map(function (l) { return l.id; }), rmn: present.map(function (l) { return l.name; }), end: before.end, sr: before.reason }
+        }])).catch(function (error) {
+            state.forumError = 'Strike vergeben, aber nicht im Forumstext gespeichert: ' + friendlyError(error);
+        });
+    });
+}
+
+
+function undoStrike(entry) {
+
+    if (!state.canWrite || !state.token) {
+        return Promise.reject(new Error('Zum Zurücknehmen fehlt der Schreibzugriff.'));
+    }
+
+    var pv = entry.pv || {};
+    var fieldId = state.strikeField ? state.strikeField.id : null;
+
+    return (pv.had ? Promise.resolve() : restLabel('DELETE', entry.c, pv.add))
+
+    .then(function () {
+        return Promise.all((pv.rm || []).map(function (id) { return restLabel('POST', entry.c, id); }));
+    })
+
+    .then(function () {
+        return readCardValues(entry.c);
+    })
+
+    .then(function (values) {
+        var next = Object.assign({}, values, { strikeReason: pv.sr || '' });
+        if (fieldId) next[fieldId] = pv.end || '';
+        return writeCardValues(entry.c, next);
+    })
+
+    .then(function () {
+        return readDescription(entry.c);
+    })
+
+    .then(function (desc) {
+
+        var endGerman = germanDate(entry.se);
+        var replacedOn = '(ersetzt am ' + germanDate(entry.d) + ')';
+        var replaced = (pv.rmn || []).map(function (name) { return name.toLowerCase(); });
+        var removed = false;
+
+        var next = desc.split('\n').filter(function (line) {
+            var match = /^\s*[-*+]\s*(.*?strike)\s*:\s*(.*)$/i.exec(line);
+            if (!removed && match && match[1].trim().toLowerCase() === String(entry.sl).toLowerCase() &&
+                match[2].indexOf(endGerman) !== -1 && !/abgelaufen|ersetzt/i.test(match[2])) {
+                removed = true;
+                return false;
+            }
+            return true;
+        }).map(function (line) {
+            var match = /^\s*[-*+]\s*(.*?strike)\s*:/i.exec(line);
+            return match && replaced.indexOf(match[1].trim().toLowerCase()) !== -1 && line.indexOf(replacedOn) !== -1
+                ? line.replace(' ' + replacedOn, '').replace(replacedOn, '')
+                : line;
+        }).join('\n');
+
+        // leerer Abschnitt "## Strikes" wieder weg
+        next = next.replace(/\n*##\s*Strikes\s*\n+(?=##|\u200c|$)/i, '\n\n');
+
+        return next === desc ? null : writeDescription(entry.c, next);
+    });
+}
+
+
 function promote(item) {
 
     return changeRank(item, item.promotion.toId, {
@@ -5316,6 +5639,14 @@ function undo(index) {
 
     if (!entry) {
         return Promise.resolve();
+    }
+
+    if (entry.k === 's') {
+        return undoStrike(entry).then(function () {
+            var log = state.forumLog.slice();
+            log.splice(index, 1);
+            return saveLog(log);
+        });
     }
 
 
@@ -5489,6 +5820,19 @@ els.content.addEventListener('click', function (event) {
 
 
     // ---------- Rang ändern (Personal / Testzeit nicht bestanden) ----------
+
+    if ((el = event.target.closest('[data-strike-open]'))) {
+        var strikeItem = findItem(el.getAttribute('data-strike-open'));
+        if (strikeItem) {
+            askStrike(strikeItem).then(function (choice) {
+                if (choice) {
+                    state.action = null;
+                    runAction(giveStrike(strikeItem, choice));
+                }
+            });
+        }
+        return;
+    }
 
     if ((el = event.target.closest('[data-strike-tab]'))) {
         state.strikeTab = el.getAttribute('data-strike-tab');
@@ -5790,7 +6134,9 @@ function load() {
 
         state.schema = ctDecodeSchema(values[0]);
 
-        state.promo = ctDecodePromo(values[3], state.schema, (values[4] && values[4].labels) || []);
+        state.boardLabels = (values[4] && values[4].labels) || [];
+
+        state.promo = ctDecodePromo(values[3], state.schema, state.boardLabels);
 
         state.abbrIndex = ctBuildAbbrIndex(state.promo);
 

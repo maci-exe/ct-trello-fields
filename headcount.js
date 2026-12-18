@@ -344,7 +344,7 @@
      * Format der Zeile:  - 2. Strike: 18.12.2026 bis 20.12.2026
      *                    - 2. Strike: 18.12.2026 bis 20.12.2026 (abgelaufen am 21.12.2026)
      */
-    function updateStrikeHistory(desc, label, endGerman, action, todayGerman) {
+    function updateStrikeHistory(desc, label, endGerman, action, todayGerman, reason) {
 
         var lines = desc.split('\n');
         var head = -1;
@@ -365,7 +365,7 @@
                 var m = STRIKE_LINE.exec(lines[j]);
                 if (m) {
                     lastItem = j;
-                    if (m[2].trim().toLowerCase() === label.trim().toLowerCase() && !/abgelaufen/i.test(m[3])) {
+                    if (m[2].trim().toLowerCase() === label.trim().toLowerCase() && !/abgelaufen|ersetzt/i.test(m[3])) {
                         open = j;
                     }
                 }
@@ -380,6 +380,11 @@
             var start = dates.length >= 2 ? dates[0] : (dates.length === 1 && !/^\s*bis/i.test(rest) ? dates[0] : '');
             var extra = rest.replace(/^.*?\d{1,2}\.\d{1,2}\.\d{4}(\s*bis\s*\d{1,2}\.\d{1,2}\.\d{4})?/i, '');
 
+            if (action === 'replaced') {
+                lines[open] = lines[open].replace(/\s+$/, '') + ' (ersetzt am ' + todayGerman + ')';
+                return lines.join('\n');
+            }
+
             var core = (start ? start + ' bis ' : 'bis ') + endGerman;
             var next = match[1] + match[2] + ': ' + core + extra + (action === 'expired' ? ' (abgelaufen am ' + todayGerman + ')' : '');
 
@@ -391,8 +396,14 @@
             return lines.join('\n');
         }
 
+        if (action === 'replaced') {
+            return desc;
+        }
+
         var line = '- ' + label + ': ' +
-            (action === 'expired' ? 'bis ' + endGerman + ' (abgelaufen am ' + todayGerman + ')' : todayGerman + ' bis ' + endGerman);
+            (action === 'expired' ? 'bis ' + endGerman : todayGerman + ' bis ' + endGerman) +
+            (reason ? ', Grund: ' + String(reason).replace(/\s+/g, ' ').trim() : '') +
+            (action === 'expired' ? ' (abgelaufen am ' + todayGerman + ')' : '');
 
         if (head !== -1) {
             lines.splice(lastItem !== -1 ? lastItem + 1 : head + 1, 0, lastItem !== -1 ? line : '\n' + line);
@@ -450,8 +461,10 @@
             var desc = card.desc || '';
             var next = desc;
 
+            var reason = (values[card.id] || {}).strikeReason || '';
+
             labels.forEach(function (label) {
-                next = updateStrikeHistory(next, label.name || 'Strike', isoToGerman(endIso), expired ? 'expired' : 'active', todayGerman);
+                next = updateStrikeHistory(next, label.name || 'Strike', isoToGerman(endIso), expired ? 'expired' : 'active', todayGerman, reason);
             });
 
             if (next === desc && !expired) {
@@ -869,6 +882,7 @@
                             var next = {};
                             Object.keys(values[item.cardId] || {}).forEach(function (k) { next[k] = values[item.cardId][k]; });
                             next[strikeField.id] = '';
+                            next.strikeReason = '';
                             steps.push(t.set(item.cardId, 'shared', 'characterData', { v: 2, values: next }));
                         }
 

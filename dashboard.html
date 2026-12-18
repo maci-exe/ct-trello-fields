@@ -882,6 +882,24 @@ tr.action-row .action { margin-top: 0; }
 .strike-bar { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }
 .strike-bar .segment { margin: 0; }
 
+/* ---------- Strike vergeben ---------- */
+
+.confirm-box.strike-box { border-top-color: var(--block); width: min(560px, 100%); }
+.confirm-box.strike-box .confirm-kicker { color: var(--block); }
+.strike-box h3 .quiet { font-weight: 400; font-size: 14px; }
+.strike-current { margin: -6px 0 12px; font-size: 13px; color: var(--muted); }
+.strike-field { display: grid; grid-template-columns: 60px minmax(0, 1fr); align-items: center; gap: 10px; margin-bottom: 12px; font-size: 13px; }
+.strike-field > span { color: var(--muted); }
+.strike-field .segment { margin: 0; }
+.strike-field input[type="text"], .strike-date input[type="date"] {
+    padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--raised); color: var(--text); font: inherit;
+}
+.strike-field input[type="text"] { width: 100%; box-sizing: border-box; }
+.strike-date { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.strike-hint { margin: -4px 0 14px 70px; font-size: 12px; color: var(--block); }
+.strike-box .action-error { margin: 0 0 12px; }
+
 /* ---------- Abfrage "Trotzdem?" ---------- */
 
 .confirm-overlay {
