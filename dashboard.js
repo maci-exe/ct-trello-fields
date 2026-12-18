@@ -28,34 +28,8 @@ var t =
 // ÜBERWACHTE SPALTEN
 // ======================================================
 
-var MONITORED_LISTS = [
-    'interessenten',
-    'lance corporal',
-    'corporal',
-    'sergeant',
-    'staff sergeant',
-    'sergeant major',
-    'lieutenant',
-    'first lieutenant',
-    'captain',
-    'major',
-    'commander'
-];
-
-
-// ======================================================
-// MITGLIEDER-SPALTEN
-// ======================================================
-
-/*
- * Interessenten zählt nicht.
- * Commander zählt für die Mitgliederzahl maximal einmal.
- */
-
-var MEMBER_LISTS = MONITORED_LISTS.filter(function (name) {
-    return name !== 'interessenten';
-});
-
+const MONITORED_LISTS = CTRules.monitored;
+const MEMBER_LISTS = CTRules.members;
 
 var AUTO_REFRESH_MS =
     60000;
@@ -128,300 +102,21 @@ var state = {
 };
 
 
-function normalizeListName(name) {
-
-    return String(name || '')
-
-        .replace(
-            /↓/g,
-            ''
-        )
-
-        .replace(
-            /\s+/g,
-            ' '
-        )
-
-        .trim()
-
-        .toLowerCase()
-
-        /*
-         * Auf den Boards heißt die Spalte "Interesenten"
-         * (ein s) – beide Schreibweisen gelten.
-         */
-        .replace(
-            /^interesenten$/,
-            'interessenten'
-        );
-}
-
-
-// ======================================================
-// KARTENDATEN
-// ======================================================
-
-function getStoredValues(data) {
-
-    if (
-        data &&
-        data.v === 2 &&
-        data.values
-    ) {
-
-        return data.values;
-
-    }
-
-
-    return data || {};
-}
-
-
-// ======================================================
-// FIELD FINDEN
-// ======================================================
-
-function getField(
-    schema,
-    id
-) {
-
-    if (
-        !schema ||
-        !Array.isArray(
-            schema.fields
-        )
-    ) {
-
-        return null;
-
-    }
-
-
-    return schema.fields.find(
-        function (field) {
-
-            return (
-                field.id ===
-                id
-            );
-
-        }
-    ) || null;
-}
-
-
-// ======================================================
-// VALUE
-// ======================================================
-
-function hasValue(value) {
-
-    return (
-
-        value !== null
-
-        &&
-
-        value !== undefined
-
-        &&
-
-        String(
-            value
-        ).trim().length > 0
-
-    );
-}
-
-
-// ======================================================
-// HTML ESCAPE
-// ======================================================
-
+const {list:normalizeListName, values:getStoredValues, field:getField, date:parseDate,
+    format:formatDate, color:getCtColorHex, missing:getMissingFields, issues:getPlausibilityIssues} = CTRules;
+const hasValue = value => String(value ?? '').trim().length > 0;
 function escapeHtml(value) {
-
-    return String(value || '')
-
-        .replace(
-            /&/g,
-            '&amp;'
-        )
-
-        .replace(
-            /</g,
-            '&lt;'
-        )
-
-        .replace(
-            />/g,
-            '&gt;'
-        )
-
-        .replace(
-            /"/g,
-            '&quot;'
-        )
-
-        .replace(
-            /'/g,
-            '&#039;'
-        );
+    return String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;')
+        .replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#039;');
 }
-
-
-// ======================================================
-// DATUM
-// ======================================================
-
-function parseDate(value) {
-
-    if (!value) {
-
-        return null;
-
-    }
-
-
-    var parts =
-        String(
-            value
-        ).split('-');
-
-
-    if (
-        parts.length !==
-        3
-    ) {
-
-        return null;
-
-    }
-
-
-    var date =
-        new Date(
-
-            Number(
-                parts[0]
-            ),
-
-            Number(
-                parts[1]
-            ) - 1,
-
-            Number(
-                parts[2]
-            )
-
-        );
-
-
-    if (
-        isNaN(
-            date.getTime()
-        )
-    ) {
-
-        return null;
-
-    }
-
-
-    date.setHours(
-        0,
-        0,
-        0,
-        0
-    );
-
-
-    return date;
-}
-
-
 function getToday() {
-
-    var today =
-        new Date();
-
-
-    today.setHours(
-        0,
-        0,
-        0,
-        0
-    );
-
-
+    const today = new Date();
+    today.setHours(0,0,0,0);
     return today;
 }
-
-
-function formatDate(value) {
-
-    if (!value) {
-
-        return '';
-
-    }
-
-
-    var parts =
-        String(
-            value
-        ).split('-');
-
-
-    if (
-        parts.length !==
-        3
-    ) {
-
-        return value;
-
-    }
-
-
-    return (
-        parts[2] +
-        '.' +
-        parts[1] +
-        '.' +
-        parts[0]
-    );
-}
-
-
 function formatTime(date) {
-
-    if (!date) {
-
-        return '–';
-
-    }
-
-
-    return date.toLocaleTimeString(
-        'de-AT',
-        {
-            hour:
-                '2-digit',
-
-            minute:
-                '2-digit',
-
-            second:
-                '2-digit'
-        }
-    );
+    return date.toLocaleTimeString('de-AT',{hour:'2-digit',minute:'2-digit'});
 }
-
-
-// ======================================================
-// TESTZEIT
-// ======================================================
 
 function getTestStatus(value) {
 
@@ -507,1734 +202,34 @@ function getTestStatus(value) {
 // CT FARBEN
 // ======================================================
 
-function getCtColorHex(color) {
-
-    var colors = {
-
-        'light-gray':
-            '#6b778c',
-
-        'red':
-            '#c9372c',
-
-        'blue':
-            '#0c66e4',
-
-        'green':
-            '#1f845a',
-
-        'purple':
-            '#6e5dc6',
-
-        'orange':
-            '#e56910',
-
-        'yellow':
-            '#b38600',
-
-        'sky':
-            '#0e7c86',
-
-        'lime':
-            '#5b7f24'
-
-    };
-
-
-    return (
-        colors[
-            color
-        ]
-
-        ||
-
-        colors[
-            'light-gray'
-        ]
-    );
+async function openCard(card) {
+    try {
+        await t.showCard(card.shortLink || card.id);
+        await t.closeModal();
+    } catch (error) { CTUI.toast('Karte konnte nicht geöffnet werden.'); }
 }
 
-
-// ======================================================
-// PFLICHTFELDER
-// ======================================================
-
-function getMissingFields(
-    schema,
-    values,
-    listName
-) {
-
-    var rankField =
-        getField(
-            schema,
-            'rank'
-        );
-
-
-    var rank =
-        rankField
-
-            ? ctNormalizeValue(
-                rankField,
-                values.rank || ''
-            )
-
-            : '';
-
-
-    var normalizedList =
-        normalizeListName(
-            listName
-        );
-
-
-    /*
-     * Immer Pflicht:
-     *
-     * Rang
-     * Letzte Beförderung
-     * ID
-     */
-
-    var required = [
-
-        {
-            id:
-                'rank',
-
-            fallback:
-                'Rang'
-        },
-
-        {
-            id:
-                'promotion',
-
-            fallback:
-                'Letzte Beförderung'
-        },
-
-        {
-            id:
-                'ctId',
-
-            fallback:
-                'ID'
-        }
-
-    ];
-
-
-    /*
-     * Position ist normalerweise Pflicht.
-     *
-     * Ausnahme:
-     * Interessenten / Private First Class.
-     */
-
-    var isPfc = (
-
-        rank ===
-        'private-first-class'
-
-        ||
-
-        normalizedList ===
-        'interessenten'
-
-    );
-
-
-    if (!isPfc) {
-
-        required.splice(
-
-            1,
-
-            0,
-
-            {
-                id:
-                    'position',
-
-                fallback:
-                    'Position'
-            }
-
-        );
-
-    }
-
-
-    var missing =
-        [];
-
-
-    required.forEach(
-        function (requiredField) {
-
-            if (
-                hasValue(
-                    values[
-                        requiredField.id
-                    ]
-                )
-            ) {
-
-                return;
-
-            }
-
-
-            var field =
-                getField(
-                    schema,
-                    requiredField.id
-                );
-
-
-            missing.push(
-
-                field
-
-                    ? field.label
-
-                    : requiredField.fallback
-
-            );
-
-        }
-    );
-
-
-    return missing;
+async function analyze(schema, cards, lists) {
+    const byId = new Map(lists.map(l => [l.id, {...l, normalized:normalizeListName(l.name)}]));
+    const relevant = cards.filter(c => MONITORED_LISTS.includes(byId.get(c.idList)?.normalized));
+    const items = await Promise.all(relevant.map(async card => ({
+        card, list:byId.get(card.idList),
+        values:getStoredValues(await t.get(card.id,'shared','characterData',{}))
+    })));
+    return buildResult(schema,items);
 }
 
-
-// ======================================================
-// PLAUSIBILITÄT
-// ======================================================
-
-function getPlausibilityIssues(
-    schema,
-    values,
-    listName
-) {
-
-    var normalizedList =
-        normalizeListName(
-            listName
-        );
-
-
-    // ==================================================
-    // LISTE -> RANG
-    // ==================================================
-
-    var listRules = {
-
-        'interessenten':
-            'private-first-class',
-
-        'lance corporal':
-            'lance-corporal',
-
-        'corporal':
-            'corporal',
-
-        'sergeant':
-            'sergeant',
-
-        'staff sergeant':
-            'staff-sergeant',
-
-        'sergeant major':
-            'sergeant-major',
-
-        'lieutenant':
-            'lieutenant',
-
-        'first lieutenant':
-            'first-lieutenant',
-
-        'captain':
-            'captain',
-
-        'major':
-            'major',
-
-        'commander':
-            'commander'
-
-    };
-
-
-    /*
-     * Außerhalb Interessenten -> Commander
-     * keinerlei Plausibilitätscheck.
-     */
-
-    if (
-        !listRules[
-            normalizedList
-        ]
-    ) {
-
-        return [];
-
-    }
-
-
-    // ==================================================
-    // RANG -> POSITION
-    // ==================================================
-
-    /*
-     * PFC hat keine Positionsebene.
-     */
-
-    var positionRules = {
-
-        'lance-corporal':
-            'mannschaft',
-
-        'corporal':
-            'mannschaft',
-
-        'sergeant':
-            'unteroffizierebene',
-
-        'staff-sergeant':
-            'unteroffizierebene',
-
-        'sergeant-major':
-            'unteroffizierebene',
-
-        'lieutenant':
-            'fuehrungsebene',
-
-        'first-lieutenant':
-            'fuehrungsebene',
-
-        'captain':
-            'hohe-fuehrungsebene',
-
-        'major':
-            'hohe-fuehrungsebene',
-
-        'commander':
-            'hohe-fuehrungsebene'
-
-    };
-
-
-    var issues =
-        [];
-
-
-    var rankField =
-        getField(
-            schema,
-            'rank'
-        );
-
-
-    var positionField =
-        getField(
-            schema,
-            'position'
-        );
-
-
-    if (!rankField) {
-
-        return issues;
-
-    }
-
-
-    var rank =
-        ctNormalizeValue(
-            rankField,
-            values.rank || ''
-        );
-
-
-    /*
-     * Fehlender Rang = unvollständig,
-     * aber kein Plausibilitätsfehler.
-     */
-
-    if (!rank) {
-
-        return issues;
-
-    }
-
-
-    /*
-     * Custom / High General usw.
-     * ignorieren.
-     */
-
-    var isKnownRank =
-        rank ===
-        'private-first-class'
-
-        ||
-
-        !!positionRules[
-            rank
-        ];
-
-
-    if (!isKnownRank) {
-
-        return issues;
-
-    }
-
-
-    // ==================================================
-    // LISTE <-> RANG
-    // ==================================================
-
-    if (
-        rank !==
-        listRules[
-            normalizedList
-        ]
-    ) {
-
-        issues.push({
-
-            kind:
-                'list-rank',
-
-            text:
-                'Plausibilität: Liste ↔ Rang',
-
-            severity:
-                'warning',
-
-            priority:
-                75
-
-        });
-
-    }
-
-
-    // ==================================================
-    // RANG <-> POSITION
-    // ==================================================
-
-    /*
-     * PFC wird übersprungen.
-     */
-
-    if (
-        positionRules[
-            rank
-        ]
-
-        &&
-
-        positionField
-    ) {
-
-        var position =
-            ctNormalizeValue(
-                positionField,
-                values.position || ''
-            );
-
-
-        if (
-            position !==
-            positionRules[
-                rank
-            ]
-        ) {
-
-            issues.push({
-
-                kind:
-                    'rank-position',
-
-                text:
-                    'Plausibilität: Rang ↔ Position',
-
-                severity:
-                    'warning',
-
-                priority:
-                    70
-
-            });
-
-        }
-
-    }
-
-
-    return issues;
+async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return; } catch {}
+    const area = document.createElement('textarea');
+    area.value=text;
+    area.style.cssText='position:fixed;top:0;left:0;opacity:0';
+    document.body.append(area);
+    try {
+        area.select();
+        if (!document.execCommand('copy')) throw new Error('Kopieren fehlgeschlagen');
+    } finally { area.remove(); }
 }
-
-
-// ======================================================
-// KARTE ÖFFNEN
-// ======================================================
-
-function openCard(card) {
-
-    var cardId =
-        card.shortLink ||
-        card.id;
-
-
-    return t.showCard(
-        cardId
-    )
-
-    .then(
-        function () {
-
-            return t.closeModal();
-
-        }
-    )
-
-    .catch(
-        function (error) {
-
-            console.error(
-                'CT Dashboard Card Open Error:',
-                error
-            );
-
-        }
-    );
-}
-
-
-// ======================================================
-// BOARD ANALYSIEREN
-// ======================================================
-
-
-function analyze(
-    schema,
-    cards,
-    lists
-) {
-
-    var listMap =
-        {};
-
-
-    lists.forEach(
-        function (list) {
-
-            listMap[
-                list.id
-            ] = {
-
-                id:
-                    list.id,
-
-                name:
-                    list.name,
-
-                normalized:
-                    normalizeListName(
-                        list.name
-                    )
-
-            };
-
-        }
-    );
-
-
-    /*
-     * Nur Interessenten bis Commander
-     * werden im Overview ausgewertet.
-     */
-
-    var relevantCards =
-        cards.filter(
-            function (card) {
-
-                var list =
-                    listMap[
-                        card.idList
-                    ];
-
-
-                return (
-
-                    list
-
-                    &&
-
-                    MONITORED_LISTS.indexOf(
-                        list.normalized
-                    ) !== -1
-
-                );
-
-            }
-        );
-
-
-    return Promise.all(
-
-        relevantCards.map(
-            function (card) {
-
-                return t.get(
-
-                    card.id,
-
-                    'shared',
-
-                    'characterData',
-
-                    {}
-
-                ).then(
-                    function (data) {
-
-                        return {
-
-                            card:
-                                card,
-
-                            list:
-                                listMap[
-                                    card.idList
-                                ],
-
-                            values:
-                                getStoredValues(
-                                    data
-                                )
-
-                        };
-
-                    }
-                );
-
-            }
-        )
-
-    ).then(
-        function (items) {
-
-            return buildResult(
-                schema,
-                items
-            );
-
-        }
-    );
-}
-
-
-// ======================================================
-// RESULT ERSTELLEN
-// ======================================================
-
-function buildResult(
-    schema,
-    sourceItems
-) {
-
-    var result = {
-
-        memberCount:
-            0,
-
-        testCount:
-            0,
-
-        incompleteCount:
-            0,
-
-        plausibilityCount:
-            0,
-
-        testRunning:
-            0,
-
-        testSoon:
-            0,
-
-        testExpired:
-            0,
-
-        items:
-            [],
-
-        tests:
-            [],
-
-        issues:
-            [],
-
-        duplicateIds:
-            [],
-
-        ranks:
-            [],
-
-        units:
-            []
-
-    };
-
-
-    var rankField =
-        getField(
-            schema,
-            'rank'
-        );
-
-
-    var unitField =
-        getField(
-            schema,
-            'unit'
-        );
-
-
-    var rankMap =
-        {};
-
-
-    var unitMap =
-        {};
-
-
-    var ids =
-        {};
-
-
-    /*
-     * Commander darf bei der Mitgliederzahl
-     * nur einmal zählen.
-     */
-
-    var commanderAlreadyCounted =
-        false;
-
-
-    /*
-     * Commander darf auch in der
-     * Rangverteilung nur einmal zählen.
-     */
-
-    var commanderRankAlreadyCounted =
-        false;
-
-
-    // ==================================================
-    // RÄNGE INITIALISIEREN
-    // ==================================================
-
-    if (rankField) {
-
-        (
-            rankField.options ||
-            []
-        ).forEach(
-            function (option) {
-
-                var optionId =
-                    String(
-                        option.id || ''
-                    )
-                    .trim()
-                    .toLowerCase();
-
-
-                var optionLabel =
-                    String(
-                        option.label || ''
-                    )
-                    .trim()
-                    .toLowerCase();
-
-
-                /*
-                 * High General wird im Dashboard
-                 * komplett ausgeblendet.
-                 */
-
-                if (
-                    optionId ===
-                    'high-general'
-
-                    ||
-
-                    optionLabel ===
-                    'high general'
-                ) {
-
-                    return;
-
-                }
-
-
-                rankMap[
-                    option.id
-                ] = {
-
-                    id:
-                        option.id,
-
-                    label:
-                        option.label,
-
-                    color:
-                        option.color,
-
-                    count:
-                        0
-
-                };
-
-            }
-        );
-
-    }
-
-
-    // ==================================================
-    // UNTEREINHEITEN INITIALISIEREN
-    // ==================================================
-
-    if (unitField) {
-
-        (
-            unitField.options ||
-            []
-        ).forEach(
-            function (option) {
-
-                unitMap[
-                    option.id
-                ] = {
-
-                    id:
-                        option.id,
-
-                    label:
-                        option.label,
-
-                    color:
-                        option.color,
-
-                    count:
-                        0
-
-                };
-
-            }
-        );
-
-    }
-
-
-    // ==================================================
-    // KARTEN AUSWERTEN
-    // ==================================================
-
-    sourceItems.forEach(
-        function (source) {
-
-            var card =
-                source.card;
-
-
-            var values =
-                source.values;
-
-
-            var listName =
-                source.list.normalized;
-
-
-            var isMember =
-                MEMBER_LISTS.indexOf(
-                    listName
-                ) !== -1;
-
-
-            var missing =
-                getMissingFields(
-                    schema,
-                    values,
-                    listName
-                );
-
-
-            var plausibilityIssues =
-                getPlausibilityIssues(
-                    schema,
-                    values,
-                    listName
-                );
-
-
-            var testStatus =
-                hasValue(
-                    values.testUntil
-                )
-
-                    ? getTestStatus(
-                        values.testUntil
-                    )
-
-                    : null;
-
-
-            var ctId =
-                hasValue(
-                    values.ctId
-                )
-
-                    ? String(
-                        values.ctId
-                    ).trim()
-
-                    : '';
-
-
-            var rankId =
-                rankField &&
-                values.rank
-
-                    ? ctNormalizeValue(
-                        rankField,
-                        values.rank
-                    )
-
-                    : '';
-
-
-            var unitId =
-                unitField &&
-                values.unit
-
-                    ? ctNormalizeValue(
-                        unitField,
-                        values.unit
-                    )
-
-                    : '';
-
-
-            var item = {
-
-                card:
-                    card,
-
-                list:
-                    source.list,
-
-                values:
-                    values,
-
-                isMember:
-                    isMember,
-
-                missing:
-                    missing,
-
-                plausibilityIssues:
-                    plausibilityIssues,
-
-                testStatus:
-                    testStatus,
-
-                ctId:
-                    ctId,
-
-                rankId:
-                    rankId,
-
-                unitId:
-                    unitId,
-
-                duplicateId:
-                    false,
-
-                problems:
-                    []
-
-            };
-
-
-            // ==================================================
-            // MITGLIEDER GESAMT
-            // ==================================================
-
-            /*
-             * Interessenten:
-             * 0
-             *
-             * Lance Corporal bis Major:
-             * jede Karte zählt
-             *
-             * Commander:
-             * maximal 1
-             */
-
-            if (isMember) {
-
-                if (
-                    listName ===
-                    'commander'
-                ) {
-
-                    if (
-                        !commanderAlreadyCounted
-                    ) {
-
-                        result.memberCount++;
-
-
-                        commanderAlreadyCounted =
-                            true;
-
-                    }
-
-                } else {
-
-                    result.memberCount++;
-
-                }
-
-            }
-
-
-            // ==================================================
-            // RANGVERTEILUNG
-            // ==================================================
-
-            if (
-                rankId
-
-                &&
-
-                rankMap[
-                    rankId
-                ]
-            ) {
-
-                /*
-                 * Commander ebenfalls
-                 * maximal einmal anzeigen.
-                 */
-
-                if (
-                    rankId ===
-                    'commander'
-                ) {
-
-                    if (
-                        !commanderRankAlreadyCounted
-                    ) {
-
-                        rankMap[
-                            rankId
-                        ].count++;
-
-
-                        commanderRankAlreadyCounted =
-                            true;
-
-                    }
-
-                } else {
-
-                    rankMap[
-                        rankId
-                    ].count++;
-
-                }
-
-            }
-
-
-            // ==================================================
-            // UNTEREINHEITEN
-            // ==================================================
-
-            // Major und Commander belegen keinen Untereinheiten-Slot,
-            // Interessenten zählen nicht mit
-            if (
-                unitId &&
-                unitMap[unitId] &&
-                isMember &&
-                listName !== 'major' &&
-                listName !== 'commander'
-            ) {
-                unitMap[unitId].count++;
-            }
-
-
-            // ==================================================
-            // UNVOLLSTÄNDIG
-            // ==================================================
-
-            if (
-                missing.length >
-                0
-            ) {
-
-                result.incompleteCount++;
-
-
-                missing.forEach(
-                    function (name) {
-
-                        item.problems.push({
-
-                            kind:
-                                'missing',
-
-                            text:
-                                name +
-                                ' fehlt',
-
-                            severity:
-                                'muted',
-
-                            priority:
-                                20
-
-                        });
-
-                    }
-                );
-
-            }
-
-
-            // ==================================================
-            // PLAUSIBILITÄT
-            // ==================================================
-
-            if (
-                plausibilityIssues.length >
-                0
-            ) {
-
-                result.plausibilityCount++;
-
-
-                plausibilityIssues.forEach(
-                    function (problem) {
-
-                        item.problems.push(
-                            problem
-                        );
-
-                    }
-                );
-
-            }
-
-
-            // ==================================================
-            // TESTZEIT
-            // ==================================================
-
-            if (
-                hasValue(
-                    values.testUntil
-                )
-            ) {
-
-                result.testCount++;
-
-
-                if (testStatus) {
-
-                    if (
-                        testStatus.id ===
-                        'running'
-                    ) {
-
-                        result.testRunning++;
-
-                    }
-
-
-                    if (
-                        testStatus.id ===
-                        'soon'
-                    ) {
-
-                        result.testSoon++;
-
-                    }
-
-
-                    if (
-                        testStatus.id ===
-                        'expired'
-                    ) {
-
-                        result.testExpired++;
-
-                    }
-
-
-                    result.tests.push({
-
-                        card:
-                            card,
-
-                        item:
-                            item,
-
-                        date:
-                            values.testUntil,
-
-                        status:
-                            testStatus
-
-                    });
-
-
-                    if (
-                        testStatus.id ===
-                        'soon'
-                    ) {
-
-                        item.problems.push({
-
-                            kind:
-                                'test-soon',
-
-                            text:
-                                'Testzeit läuft bald ab',
-
-                            severity:
-                                'warning',
-
-                            priority:
-                                60
-
-                        });
-
-                    }
-
-
-                    if (
-                        testStatus.id ===
-                        'expired'
-                    ) {
-
-                        item.problems.push({
-
-                            kind:
-                                'test-expired',
-
-                            text:
-                                'Testzeit abgelaufen',
-
-                            severity:
-                                'error',
-
-                            priority:
-                                90
-
-                        });
-
-                    }
-
-                }
-
-            }
-
-
-            // ==================================================
-            // ID SAMMELN
-            // ==================================================
-
-            if (ctId) {
-
-                var normalizedId =
-                    ctId.toLowerCase();
-
-
-                if (
-                    !ids[
-                        normalizedId
-                    ]
-                ) {
-
-                    ids[
-                        normalizedId
-                    ] = {
-
-                        display:
-                            ctId,
-
-                        items:
-                            []
-
-                    };
-
-                }
-
-
-                ids[
-                    normalizedId
-                ].items.push(
-                    item
-                );
-
-            }
-
-
-            // ==================================================
-            // BEFÖRDERUNG
-            // ==================================================
-
-            item.promotion =
-                state.promo
-
-                    ? ctEvaluatePromotion({
-
-                        schema:
-                            schema,
-
-                        promo:
-                            state.promo,
-
-                        abbrIndex:
-                            state.abbrIndex,
-
-                        rankId:
-                            rankId,
-
-                        promotionDate:
-                            values.promotion || '',
-
-                        testUntil:
-                            values.testUntil || '',
-
-                        labels:
-                            card.labels || [],
-
-                        checklists:
-                            card.checklists || [],
-
-                        plausibilityCount:
-                            plausibilityIssues.length,
-
-                        missingCount:
-                            missing.length,
-
-                        today:
-                            getToday()
-
-                    })
-
-                    : null;
-
-
-            result.items.push(
-                item
-            );
-
-        }
-    );
-
-
-    // ==================================================
-    // DOPPELTE IDS
-    // ==================================================
-
-    Object.keys(
-        ids
-    ).forEach(
-        function (key) {
-
-            var group =
-                ids[
-                    key
-                ];
-
-
-            if (
-                group.items.length <=
-                1
-            ) {
-
-                return;
-
-            }
-
-
-            result.duplicateIds.push({
-
-                id:
-                    group.display,
-
-                items:
-                    group.items
-
-            });
-
-
-            group.items.forEach(
-                function (item) {
-
-                    item.duplicateId =
-                        true;
-
-
-                    item.problems.push({
-
-                        kind:
-                            'duplicate-id',
-
-                        text:
-                            'ID doppelt vergeben',
-
-                        severity:
-                            'error',
-
-                        priority:
-                            100
-
-                    });
-
-                }
-            );
-
-        }
-    );
-
-
-    // ==================================================
-    // AUFFÄLLIGKEITEN
-    // ==================================================
-
-    result.issues =
-        result.items.filter(
-            function (item) {
-
-                return (
-                    item.problems.length >
-                    0
-                );
-
-            }
-        );
-
-
-    result.issues.sort(
-        function (
-            a,
-            b
-        ) {
-
-            var aPriority =
-                getItemPriority(
-                    a
-                );
-
-
-            var bPriority =
-                getItemPriority(
-                    b
-                );
-
-
-            if (
-                aPriority !==
-                bPriority
-            ) {
-
-                return (
-                    bPriority -
-                    aPriority
-                );
-
-            }
-
-
-            return a.card.name.localeCompare(
-                b.card.name,
-                'de'
-            );
-
-        }
-    );
-
-
-    // ==================================================
-    // TESTZEITEN SORTIEREN
-    // ==================================================
-
-    result.tests.sort(
-        function (
-            a,
-            b
-        ) {
-
-            var weights = {
-
-                expired:
-                    0,
-
-                soon:
-                    1,
-
-                running:
-                    2
-
-            };
-
-
-            if (
-                weights[
-                    a.status.id
-                ]
-                !==
-                weights[
-                    b.status.id
-                ]
-            ) {
-
-                return (
-
-                    weights[
-                        a.status.id
-                    ]
-
-                    -
-
-                    weights[
-                        b.status.id
-                    ]
-
-                );
-
-            }
-
-
-            return (
-
-                parseDate(
-                    a.date
-                )
-
-                -
-
-                parseDate(
-                    b.date
-                )
-
-            );
-
-        }
-    );
-
-
-    // ==================================================
-    // VERTEILUNGEN
-    // ==================================================
-
-    result.ranks =
-        Object.keys(
-            rankMap
-        ).map(
-            function (key) {
-
-                return rankMap[
-                    key
-                ];
-
-            }
-        );
-
-
-    result.units =
-        Object.keys(
-            unitMap
-        ).map(
-            function (key) {
-
-                return unitMap[
-                    key
-                ];
-
-            }
-        );
-
-
-    result.items.sort(
-        function (
-            a,
-            b
-        ) {
-
-            return a.card.name.localeCompare(
-                b.card.name,
-                'de'
-            );
-
-        }
-    );
-
-
-    return result;
-}
-
-
-// ======================================================
-// PRIORITÄT
-// ======================================================
-
-function getItemPriority(item) {
-
-    if (
-        !item.problems
-
-        ||
-
-        item.problems.length ===
-        0
-    ) {
-
-        return 0;
-
-    }
-
-
-    return Math.max.apply(
-
-        null,
-
-        item.problems.map(
-            function (problem) {
-
-                return (
-                    problem.priority ||
-                    0
-                );
-
-            }
-        )
-
-    );
-}
-
-
-// ======================================================
-// SUCHE
-// ======================================================
-
-
-function copyText(text) {
-
-    if (
-        navigator.clipboard
-
-        &&
-
-        navigator.clipboard.writeText
-    ) {
-
-        return navigator.clipboard.writeText(
-            text
-        );
-
-    }
-
-
-    return new Promise(
-        function (
-            resolve,
-            reject
-        ) {
-
-            try {
-
-                var textarea =
-                    document.createElement(
-                        'textarea'
-                    );
-
-
-                textarea.value =
-                    text;
-
-
-                textarea.style.position =
-                    'fixed';
-
-
-                textarea.style.opacity =
-                    '0';
-
-
-                document.body.appendChild(
-                    textarea
-                );
-
-
-                textarea.focus();
-
-
-                textarea.select();
-
-
-                var ok =
-                    document.execCommand(
-                        'copy'
-                    );
-
-
-                document.body.removeChild(
-                    textarea
-                );
-
-
-                if (!ok) {
-
-                    throw new Error(
-                        'copy-failed'
-                    );
-
-                }
-
-
-                resolve();
-
-            } catch (error) {
-
-                reject(
-                    error
-                );
-
-            }
-
-        }
-    );
-}
-
-
 
 function promoNeedsChecklists() {
 
@@ -2321,18 +316,7 @@ var PROMO_VIEWS = ['ready', 'full', 'soon', 'blocked'];
 var CHANGED_KEYS = ['rank', 'promotion', 'position', 'testUntil'];
 
 // Position, die nach einer Beförderung zum Rang passt
-var POSITION_BY_RANK = {
-    'lance-corporal': 'mannschaft',
-    'corporal': 'mannschaft',
-    'sergeant': 'unteroffizierebene',
-    'staff-sergeant': 'unteroffizierebene',
-    'sergeant-major': 'unteroffizierebene',
-    'lieutenant': 'fuehrungsebene',
-    'first-lieutenant': 'fuehrungsebene',
-    'captain': 'hohe-fuehrungsebene',
-    'major': 'hohe-fuehrungsebene',
-    'commander': 'hohe-fuehrungsebene'
-};
+const POSITION_BY_RANK = CTRules.positions;
 
 var DEFAULT_TEMPLATE = {
     h: '[list]',
@@ -2356,29 +340,8 @@ var RANK_MODES = {
 
 
 // ======================================================
-// THEME VON TRELLO ÜBERNEHMEN
-// ======================================================
-
-(function () {
-
-    try {
-
-        var context =
-            t.getContext() || {};
-
-        if (context.theme === 'dark' || context.theme === 'light') {
-            document.documentElement.setAttribute('data-theme', context.theme);
-        }
-
-    } catch (error) {
-        // Ohne Kontext gilt die Systemeinstellung
-    }
-})();
-
-
-// ======================================================
-// KLEINE HELFER
-// ======================================================
+// Lokale Wahl vor Board-Design vor Systemeinstellung.
+CTUI.init(t);
 
 function h(text) {
     return escapeHtml(text == null ? '' : String(text));
@@ -2671,7 +634,7 @@ function loadRestData(cards) {
 
         return Promise.all([
 
-            needsChecklists ? ctRestFetchBoardChecklists(t, info.token) : null,
+            needsChecklists ? ctRestFetchBoardChecklists(t, info.token, cards) : null,
 
             ctRestFetchBoardLists(t, info.token)
 
@@ -2692,7 +655,7 @@ function loadRestData(cards) {
                     byCard[list.idCard].push({
                         id: list.id,
                         name: list.name,
-                        checkItems: Array.isArray(list.checkItems) ? list.checkItems : []
+                        checkItems: list.checkItems
                     });
                 });
 
@@ -2737,6 +700,7 @@ function loadRestData(cards) {
         console.error('CT Dashboard REST Error:', error);
 
         state.rest = 'error';
+        state.canWrite = false;
         state.restError = error.message || String(error);
 
         if (needsChecklists) {
@@ -2787,6 +751,11 @@ function buildLadder(result, cards, lists) {
             return normalizeListName(item.name) === wanted;
         });
 
+        if (!list) {
+            const fallback = Object.keys(CTRules.ranks).find(name => CTRules.ranks[name] === option.id);
+            list = lists.find(item => normalizeListName(item.name) === fallback);
+            if (list) wanted = fallback;
+        }
         return {
             rankId: option.id,
             label: option.id === 'private-first-class' ? 'Interessenten' : option.label,
@@ -2852,20 +821,6 @@ function buildLadder(result, cards, lists) {
 // SUCHE + FILTER
 // ======================================================
 
-function matchesSearch(item) {
-
-    var query = state.search.trim().toLowerCase();
-
-    if (!query) {
-        return true;
-    }
-
-    return (
-        String(item.card.name || '').toLowerCase().indexOf(query) !== -1 ||
-        String(item.ctId || '').toLowerCase().indexOf(query) !== -1
-    );
-}
-
 
 function matchesFilter(item, filter) {
 
@@ -2899,7 +854,7 @@ function countOf(filter) {
 function visibleItems(filter) {
 
     return state.result.items.filter(function (item) {
-        return matchesSearch(item) && matchesFilter(item, filter);
+        return (!state.focusId || state.focusId === item.card.id) && matchesSearch(item) && matchesFilter(item, filter);
     });
 }
 
@@ -2922,6 +877,8 @@ var ICONS = {
 
 var VIEW_TITLES = {
     start: 'Übersicht',
+    units: 'Besetzung',
+    plan: 'Aufgaben & Termine',
     ready: 'Beförderungen',
     full: 'Beförderungen',
     soon: 'Beförderungen',
@@ -2942,6 +899,17 @@ function go(view, options) {
         view = 'start';
     }
 
+    if (state.mutating) return;
+    if (!options.keepFocus) state.focusId = null;
+    if (view === 'plan') state.planFilter = 'all';
+    if (view === 'start') {
+        state.rankFilter = null;
+        state.peopleFilter = 'all';
+    }
+    if (view === 'forum' || view === 'start') {
+        clearTimeout(searchTimer);
+        els.search.value = state.search = '';
+    }
     state.view = view;
     state.action = null;
 
@@ -2998,7 +966,12 @@ function renderNav() {
 
 
     els.nav.innerHTML =
+        '<div class="nav-group">Einheit</div>' +
         navButton('start', 'Übersicht', ICONS.start) +
+        navButton('people', 'Personal', ICONS.people, state.result.items.length) +
+        navButton('units','Besetzung',icon('units')) +
+        navButton('plan','Aufgaben & Termine',icon('calendar')) +
+        '<div class="nav-group">Verwaltung</div>' +
 
         '<button type="button" class="nav" data-toggle="promo" aria-expanded="' + (state.promoOpen ? 'true' : 'false') + '"' +
         (PROMO_VIEWS.indexOf(state.view) !== -1 && !state.promoOpen ? ' aria-current="page"' : '') + '>' +
@@ -3017,7 +990,6 @@ function renderNav() {
         navButton('test', 'Testzeiten', ICONS.test, countOf('test'), expired ? 'block' : 'wait') +
         navButton('strike', 'Strikes', ICONS.strike, countOf('strike'), strikeNeedsAction() ? 'block' : 'wait') +
         navButton('data', 'Daten prüfen', ICONS.data, countOf('data'), 'wait') +
-        navButton('people', 'Personal', ICONS.people, state.result.items.length) +
         navButton('forum', 'Forumstext', ICONS.forum, state.forumLog.length, 'info');
 }
 
@@ -3068,6 +1040,8 @@ function render() {
 
     var views = {
         start: renderStart,
+        units: renderUnits,
+        plan: renderPlan,
         ready: renderPromo,
         full: renderPromo,
         soon: renderPromo,
@@ -3079,21 +1053,23 @@ function render() {
         forum: renderForum
     };
 
-    els.content.innerHTML = (views[state.view] || renderStart)();
+    const searching = state.view === 'start' && state.search.trim();
+    document.getElementById('heading').textContent = searching ? 'Suchergebnisse' : VIEW_TITLES[state.view];
+    els.search.closest('.search-wrap').hidden = state.view === 'forum';
+    const focus = state.focusId && findItem(state.focusId);
+    const focused = focus ? '<div class="focus-filter"><button class="chip" data-unfocus aria-pressed="true">' +
+        h(focus.card.name) + ' ×</button> <button class="link" data-unfocus>Alle anzeigen</button></div>' : '';
+    const error = state.forumError && state.view !== 'forum' ?
+        '<div class="notice error" role="alert">'+h(state.forumError)+'<button class="link" data-dismiss>Schließen</button></div>' : '';
+    els.content.innerHTML = error + focused + (views[state.view] || renderStart)();
 
     afterRender();
 }
 
 
 function viewHead(title, sub) {
-
-    return (
-        '<div class="view-head"><h2>' + h(title) + '</h2>' +
-        (sub ? '<p>' + sub + '</p>' : '') +
-        '</div>'
-    );
+    return sub ? '<div class="view-head"><p>' + sub + '</p></div>' : '';
 }
-
 
 function renderSummary() {
 
@@ -3112,6 +1088,7 @@ function renderSummary() {
 function renderNotices() {
 
     var notices = [];
+    if (state.logUnreadable) notices.push({kind:'error',text:'Protokoll konnte nicht geladen werden. Bitte aktualisieren.'});
 
 
     if (state.rest === 'unauthorized') {
@@ -3288,183 +1265,6 @@ function capacityHtml(rung) {
     return '<span class="pips" aria-hidden="true">' + pips.join('') + '</span>';
 }
 
-
-function renderStart() {
-
-    var ready = countOf('ready');
-    var full = countOf('full');
-    var tests = countOf('test');
-    var data = countOf('data');
-
-    var expired = state.result.items.filter(function (item) {
-        return item.testStatus && item.testStatus.id === 'expired';
-    }).length;
-
-    var interessenten = rungFor('private-first-class');
-
-    var strikesActive = state.result.items.filter(function (item) {
-        return item.strike && item.strike.status !== 'expired' && !item.strike.noLabel;
-    }).length;
-
-    var strikesSoon = state.result.items.filter(function (item) {
-        return item.strike && item.strike.status === 'soon';
-    }).length;
-
-
-    var tiles =
-        '<div class="tiles">' +
-            tile('people', 'info', 'Mitglieder', state.result.memberCount,
-                plural(interessenten ? interessenten.count : 0, 'Interessent', 'Interessenten') + ' dazu') +
-            tile('ready', 'ready', 'Beförderung möglich', ready,
-                full ? plural(full, 'weiterer', 'weitere') + ' ohne Platz' : 'alle Kriterien erfüllt') +
-            tile('test', expired ? 'block' : 'wait', 'Testzeiten', tests,
-                expired ? expired + ' abgelaufen' : 'keine abgelaufen') +
-            tile('data', data ? 'wait' : 'info', 'Datenfehler', data,
-                data ? 'Karten prüfen' : 'alles vollständig') +
-            tile('strike', strikesSoon ? 'wait' : 'info', 'Aktive Strikes', strikesActive,
-                strikesSoon ? plural(strikesSoon, 'endet', 'enden') + ' in 3 Tagen' : 'keiner endet bald') +
-        '</div>';
-
-
-    var ranks =
-        '<section class="panel"><div class="panel-head"><div><h3>Ränge</h3>' +
-        '<p>Belegung laut Listenlimit. Klick zeigt die Personen.</p></div></div>' +
-        '<div class="rank-list">' +
-        state.ladder.map(function (rung) {
-
-            var over = rung.limit != null && rung.count > rung.limit;
-            var isFull = rung.limit != null && rung.count >= rung.limit && rung.limit <= PIP_LIMIT;
-
-            return (
-                '<button type="button" class="rank-line" data-rank="' + h(rung.rankId) + '" style="--rank-color:' + h(rung.color) + '">' +
-                    '<span class="rank-dot"></span>' +
-                    '<span class="rank-name">' + h(rung.label) + '</span>' +
-                    capacityHtml(rung) +
-                    '<span class="rank-count' + (over ? ' is-over' : isFull ? ' is-full' : '') + '">' +
-                        (rung.limit != null ? rung.count + '/' + rung.limit : rung.count) +
-                    '</span>' +
-                '</button>'
-            );
-
-        }).join('') +
-        '</div></section>';
-
-
-    var titled = (state.headcount || []).filter(function (entry) { return entry.group === 'unit'; });
-
-    var units = titled.length
-        ? titled.map(function (entry) {
-            return { label: entry.label, count: entry.count, limit: entry.max, color: entry.color };
-        })
-        : (state.result.units || []).filter(function (unit) { return unit.count > 0; });
-
-    var max = Math.max.apply(null, units.map(function (unit) { return unit.limit || unit.count; }).concat([1]));
-
-    var unitPanel =
-        '<section class="panel"><div class="panel-head"><div><h3>Untereinheiten</h3>' +
-        (titled.length ? '<p>Belegte Plätze laut „Allgemeines“. Major und Commander zählen nicht.</p>' : '') +
-        '</div></div>' +
-        (units.length
-            ? '<div class="unit-list">' + units.map(function (unit) {
-                return (
-                    '<div class="unit-line" style="--rank-color:' + h(getCtColorHex(unit.color)) + '">' +
-                        '<span>' + h(unit.label) + '</span>' +
-                        '<span class="meter"><span style="width:' + Math.min(100, Math.round(unit.count / (unit.limit || max) * 100)) + '%"></span></span>' +
-                        '<b>' + (unit.limit ? unit.count + '/' + unit.limit : unit.count) + '</b>' +
-                    '</div>'
-                );
-            }).join('') + '</div>'
-            : '<div class="empty">Noch keiner Untereinheit zugeordnet.</div>') +
-        '</section>';
-
-
-    return (
-        viewHead('Übersicht') +
-        tiles +
-        '<div class="start-grid">' +
-            '<div>' + ranks + '</div>' +
-            '<div>' + nextPanel() + unitPanel + '</div>' +
-        '</div>'
-    );
-}
-
-
-function tile(view, kind, label, value, sub) {
-
-    return (
-        '<button type="button" class="tile ' + kind + '" data-go="' + view + '">' +
-            '<span>' + h(label) + '</span>' +
-            '<strong>' + value + '</strong>' +
-            '<small>' + h(sub) + '</small>' +
-        '</button>'
-    );
-}
-
-
-function nextPanel() {
-
-    var rows = [];
-
-
-    state.result.items.filter(function (item) {
-        return item.testStatus && item.testStatus.id === 'expired';
-    }).forEach(function (item) {
-        rows.push({ item: item, what: 'Testzeit seit ' + plural(Math.abs(item.testStatus.days), 'Tag', 'Tagen') + ' abgelaufen', tag: tag('entscheiden', 'block'), go: 'test' });
-    });
-
-
-    state.result.items.filter(function (item) {
-        return item.strike && item.strike.status === 'expired' && item.strike.labels.length;
-    }).forEach(function (item) {
-        rows.push({ item: item, what: 'Strike seit ' + plural(Math.abs(item.strike.days), 'Tag', 'Tagen') + ' abgelaufen', tag: tag('Label entfernen', 'block'), go: 'strike' });
-    });
-
-
-    state.result.items.filter(function (item) {
-        return item.strike && item.strike.status === 'soon' && item.strike.days === 0 && item.strike.labels.length;
-    }).forEach(function (item) {
-        rows.push({ item: item, what: (item.strike.labels[0] || 'Strike') + ' endet heute', tag: tag('endet heute', 'wait'), go: 'strike' });
-    });
-
-
-    visibleItems('ready').sort(sortByRankDesc).forEach(function (item) {
-        rows.push({ item: item, what: stepHtml(item.promotion.fromId, item.promotion.toId), tag: tag('befördern', 'ready'), go: 'ready', html: true });
-    });
-
-
-    state.result.items.filter(function (item) {
-        return item.problems.some(function (problem) { return problem.kind === 'duplicate'; });
-    }).forEach(function (item) {
-        rows.push({ item: item, what: 'ID ' + item.ctId + ' doppelt vergeben', tag: tag('korrigieren', 'wait'), go: 'data' });
-    });
-
-
-    var shown = rows.slice(0, 6);
-
-
-    return (
-        '<section class="panel"><div class="panel-head"><div><h3>Als Nächstes</h3>' +
-        (rows.length > shown.length ? '<p>' + rows.length + ' offene Punkte, die wichtigsten zuerst</p>' : '') +
-        '</div></div>' +
-        (shown.length
-            ? shown.map(function (row) {
-                return (
-                    '<div class="entry clickable" data-go="' + row.go + '" role="button" tabindex="0" style="grid-template-columns:150px minmax(0,1fr) auto">' +
-                        '<span class="entry-name">' + h(row.item.card.name) + '</span>' +
-                        '<span class="entry-what">' + (row.html ? row.what : h(row.what)) + '</span>' +
-                        '<span class="entry-side">' + row.tag + '</span>' +
-                    '</div>'
-                );
-            }).join('')
-            : '<div class="empty">Nichts offen. Keine Beförderung fällig, keine Testzeit abgelaufen, keine doppelten IDs.</div>') +
-        '</section>'
-    );
-}
-
-
-// ======================================================
-// ANSICHT: BEFÖRDERUNGEN
-// ======================================================
 
 var PROMO_INFO = {
     ready: 'Alle Kriterien erfüllt und im Zielrang ist Platz.',
@@ -3701,7 +1501,7 @@ function rankForm(item) {
 
     var oldPosition = values.position ? optionLabel('position', values.position) : '';
     var newPositionId = positionFor(action.toId);
-    var newPosition = newPositionId ? optionLabel('position', newPositionId) : oldPosition;
+    var newPosition = newPositionId ? optionLabel('position', newPositionId) : action.toId === 'private-first-class' ? '' : oldPosition;
     var lastPromotion = values.promotion ? formatDate(values.promotion) : '';
 
 
@@ -4077,11 +1877,11 @@ function strikeSegments(currentCount, historyCount) {
 function renderStrikeHistory() {
 
     var limit = isoInDays(-91);
-    var search = (state.search || '').toLowerCase();
+    
 
     var entries = allStrikeHistory().filter(function (entry) {
         var inRange = state.strikeRange === 'all' || (entry.end || entry.start || '') >= limit;
-        var matches = !search || String(entry.item.card.name).toLowerCase().indexOf(search) !== -1 || String(entry.item.ctId || '').toLowerCase().indexOf(search) !== -1;
+        var matches = matchesSearch(entry.item);
         return inRange && matches;
     }).sort(function (a, b) {
         return String(b.end).localeCompare(String(a.end)) || String(a.item.card.name).localeCompare(String(b.item.card.name), 'de');
@@ -4216,7 +2016,7 @@ function renderData() {
                 );
 
             }).join('')
-            : '<div class="empty">Alle Karten sind vollständig und stimmig.</div>') +
+            : '<div class="empty">'+(state.search ? 'Keine passenden Karten mit Datenfehlern.' : 'Alle angezeigten Karten sind vollständig und stimmig.')+'</div>') +
         '</section>'
     );
 }
@@ -4324,6 +2124,7 @@ function rankButtons(item) {
 
 
 function renderPeople() {
+    state.exportItems = [];
 
     var filter = state.peopleFilter || 'all';
 
@@ -4351,7 +2152,15 @@ function renderPeople() {
 
     var rows = [];
 
-    state.ladder.forEach(function (rung) {
+    // Auch nach Entfernen einer Rangoption Karten in der Liste weiter anzeigen.
+    const lists = new Map(state.ladder.map(r => [r.listNormalized,r]));
+    for (const {list} of items) {
+        if (!lists.has(list.normalized)) lists.set(list.normalized, {
+            listNormalized:list.normalized, label:list.name, color:'var(--muted)',
+            count:state.result.items.filter(i=>i.list.id===list.id).length
+        });
+    }
+    lists.forEach(function (rung) {
 
         var members = items.filter(function (item) {
             return item.list.normalized === rung.listNormalized;
@@ -4369,6 +2178,7 @@ function renderPeople() {
         );
 
         members.forEach(function (item) {
+            state.exportItems.push(item);
 
             var since = daysSince(item.values.promotion);
             var unit = optionLabel('unit', item.values.unit);
@@ -4399,7 +2209,8 @@ function renderPeople() {
 
 
     return (
-        viewHead('Personal', plural(items.length, 'Karte', 'Karten') + ', nach Rang gruppiert. Klick öffnet die Karte.') +
+        '<div class="people-tools"><span>' + plural(items.length,'Karte','Karten') + ' nach Rang</span>' +
+        '<button class="btn" data-export '+(state.exportItems.length?'':'disabled')+'>'+icon('export')+'CSV exportieren</button></div>' +
         '<div class="chips" style="margin-bottom:14px" role="group" aria-label="Filter">' + chips.join('') + '</div>' +
         '<section class="panel"><div class="table-wrap"><table>' +
             '<thead><tr><th>Name</th><th>Rang</th><th class="col-optional">Einheit</th><th class="col-optional">Letzte Beförderung</th><th>Testzeit</th><th>Beförderung</th><th>Hinweise</th><th><span class="visually-hidden">Aktion</span></th></tr></thead>' +
@@ -4438,16 +2249,23 @@ function loadForum() {
         t.get('board', 'shared', 'ctForum', null)
     ]).then(function (values) {
 
+        state.logUnreadable = false;
         state.forumLog = Array.isArray(values[0]) ? values[0] : [];
         state.template = Object.assign({}, DEFAULT_TEMPLATE, values[1] || {});
 
     }).catch(function () {
 
+        state.logUnreadable = true;
         state.forumLog = state.forumLog || [];
         state.template = state.template || Object.assign({}, DEFAULT_TEMPLATE);
     });
 }
 
+
+function checkLogSize(log) {
+    if (JSON.stringify(log).length > LOG_LIMIT)
+        throw new Error('Das Protokoll ist voll. Kopiere den Forumstext und leere das Protokoll.');
+}
 
 function saveLog(log) {
 
@@ -4458,7 +2276,7 @@ function saveLog(log) {
         ));
     }
 
-    return t.set('board', 'private', 'ctForumLog', log).then(function () {
+    return checkLog().then(() => t.set('board', 'private', 'ctForumLog', log)).then(function () {
         state.forumLog = log;
     });
 }
@@ -4521,7 +2339,7 @@ function forumText() {
 function renderForum() {
 
     var log = state.forumLog;
-    var tpl = state.template;
+    var tpl = state.draft || state.template;
 
     var kindLabel = { p: 'Beförderung', d: 'Degradierung', tb: 'Testzeit bestanden', tn: 'Testzeit nicht bestanden', tv: 'Testzeit verlängert', s: 'Strike' };
 
@@ -4568,7 +2386,7 @@ function renderForum() {
 
     var tplPanel =
         '<section class="panel"><div class="panel-head"><div><h3>Vorlage</h3>' +
-        '<p>Gilt für alle auf diesem Board.</p></div></div>' +
+        '<p>Gilt für alle auf diesem Board. Der Forumstext verwendet die gespeicherte Vorlage.</p></div></div>' +
         '<div class="tpl">' +
             field('h', 'Erste Zeile') +
             field('p', 'Beförderung') +
@@ -4585,6 +2403,7 @@ function renderForum() {
             'Kurzformen nutzen die Kürzel aus den Beförderungskriterien, z. B. SGT.</p>' +
             '<div class="action-buttons">' +
                 '<button type="button" class="btn" data-save-tpl>Vorlage speichern</button>' +
+                '<button type="button" class="link" data-discard-tpl ' + (state.draft ? '' : 'hidden') + '>Entwurf verwerfen</button>' +
                 '<button type="button" class="link" data-reset-tpl>Standard wiederherstellen</button>' +
                 (state.tplMessage ? '<span class="quiet" style="font-size:13px">' + h(state.tplMessage) + '</span>' : '') +
             '</div>' +
@@ -4602,7 +2421,7 @@ function renderForum() {
 function readCardValues(cardId) {
 
     return t.get(cardId, 'shared', 'characterData', null).then(function (data) {
-        return Object.assign({}, (data && data.values) || {});
+        return {...getStoredValues(data)};
     });
 }
 
@@ -4631,7 +2450,7 @@ function pickChanged(values) {
 function friendlyError(error) {
 
     if (error && (error.status === 401 || error.status === 403)) {
-        return 'Trello hat das Verschieben abgelehnt. Erlaube den Schreibzugriff erneut und versuche es noch einmal.';
+        return 'Trello hat die Änderung abgelehnt. Erlaube den Schreibzugriff erneut und versuche es noch einmal.';
     }
 
     return (error && error.message) || 'Unbekannter Fehler';
@@ -4710,28 +2529,8 @@ function descRanks() {
 
 
 function restCard(cardId, method, params) {
-
-    var query = Object.keys(params || {}).map(function (key) {
-        return encodeURIComponent(key) + '=' + encodeURIComponent(params[key]);
-    });
-
-    query.push('key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY));
-    query.push('token=' + encodeURIComponent(state.token));
-
-    var url = 'https://api.trello.com/1/cards/' + encodeURIComponent(cardId) + '?' + query.join('&');
-
-    return fetch(url, { method: method }).then(function (response) {
-
-        if (!response.ok) {
-            var error = new Error('Trello-API antwortet mit HTTP ' + response.status);
-            error.status = response.status;
-            throw error;
-        }
-
-        return response.json();
-    });
+    return ctCardApi(state.token, cardId, params, method);
 }
-
 
 function readDescription(cardId) {
     return restCard(cardId, 'GET', { fields: 'desc' }).then(function (card) {
@@ -4987,8 +2786,8 @@ function changeRank(item, toId, opts) {
         return Promise.reject(new Error('Zum Verschieben der Karte fehlt der Schreibzugriff. Erlaube ihn und versuche es erneut.'));
     }
 
-    if (withTest && !parseDate(opts.testUntil)) {
-        return Promise.reject(new Error('Bitte ein Datum für die Testzeit wählen.'));
+    if (withTest && (!parseDate(opts.testUntil) || opts.testUntil < isoToday())) {
+        return Promise.reject(new Error('Bitte heute oder ein späteres Datum für die Testzeit wählen.'));
     }
 
 
@@ -4999,14 +2798,19 @@ function changeRank(item, toId, opts) {
     var before;
 
 
-    return readCardValues(cardId)
+    return verifiedValues(item)
 
     .then(function (values) {
 
         before = values;
 
+        checkLogSize([...state.forumLog,{k:opts.kind,c:cardId,n:item.card.name,f:item.rankId,r:toId,tu:testUntil,
+            d:isoToday(),pv:{l:moves?oldListId:null,v:pickChanged(before)}}]);
         // 1. Karte verschieben (scheitert das, bleibt alles unverändert)
-        return moves ? ctRestMoveCard(t, state.token, cardId, target.listId) : null;
+        return restCard(cardId,'GET',{fields:'idList'}).then(actual => {
+            if (actual.idList !== oldListId) throw new Error('Karte wurde verschoben. Bitte aktualisieren.');
+            return moves ? ctRestMoveCard(t, state.token, cardId, target.listId) : null;
+        });
     })
 
     .then(function () {
@@ -5021,9 +2825,7 @@ function changeRank(item, toId, opts) {
 
         var position = positionFor(toId);
 
-        if (position) {
-            next.position = position;
-        }
+        if (position || toId === 'private-first-class') next.position = position;
 
         // 2. Felder setzen – scheitert das, Karte zurückschieben
         return writeCardValues(cardId, next).catch(function (error) {
@@ -5068,7 +2870,7 @@ function changeRank(item, toId, opts) {
         return saveLog(state.forumLog.concat([entry])).catch(function (error) {
 
             // Rangänderung ist durch – nur das Protokoll ging nicht
-            state.forumError = error.message;
+            state.forumError = 'Rang geändert, Protokoll nicht gespeichert. '+error.message;
         });
     });
 }
@@ -5104,7 +2906,7 @@ function markOverfull(items, headcount) {
             var raw = item.values.adjutant;
             var value = raw && adjField && typeof ctNormalizeValue === 'function' ? ctNormalizeValue(adjField, raw) : raw;
 
-            if (value === optionId) {
+            if (item.isMember && value === optionId) {
                 item.problems.push({
                     kind: 'adjutant-full',
                     severity: 'error',
@@ -5394,132 +3196,85 @@ function askStrike(item) {
 }
 
 
-function restLabel(method, cardId, labelId) {
-
-    var url = 'https://api.trello.com/1/cards/' + encodeURIComponent(cardId) + '/idLabels' +
-        (method === 'DELETE' ? '/' + encodeURIComponent(labelId) + '?' : '?value=' + encodeURIComponent(labelId) + '&') +
-        'key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) + '&token=' + encodeURIComponent(state.token);
-
-    return fetch(url, { method: method }).then(function (response) {
-        // 400 beim Hinzufügen = Label ist schon drauf, 404 beim Entfernen = schon weg
-        if (!response.ok && !(method === 'POST' && response.status === 400) && !(method === 'DELETE' && response.status === 404)) {
-            var error = new Error('Trello-API antwortet mit HTTP ' + response.status);
-            error.status = response.status;
-            throw error;
+/* Labels, Ablauf und Grund gemeinsam ändern. Bei Teilfehlern bereits bestätigte
+   Schritte rückwärts ausgleichen. Fremde Labels bleiben immer unberührt. */
+async function applyStrike(id, existing, wanted, changes, changeHistory) {
+    const remove = existing.filter(key=>!wanted.includes(key));
+    const add = wanted.filter(key=>!existing.includes(key));
+    const rollback = [];
+    const label = (key,method) => ctLabelApi(state.token,id,key,method);
+    try {
+        for (const key of add) {
+            await label(key,'POST');
+            rollback.push(()=>label(key,'DELETE'));
         }
-    });
-}
-
-
-function giveStrike(item, choice) {
-
-    if (!state.canWrite || !state.token) {
-        return Promise.reject(new Error('Zum Vergeben eines Strikes fehlt der Schreibzugriff.'));
-    }
-
-    var label = strikeLabelFor(choice.level);
-    var present = (item.card.labels || []).filter(isStrikeLabel);
-    var had = present.some(function (l) { return l.id === label.id; });
-    var old = present.filter(function (l) { return l.id !== label.id; });
-    var fieldId = state.strikeField ? state.strikeField.id : null;
-    var today = germanDate(isoToday());
-    var before = {};
-
-    return Promise.all(old.map(function (l) { return restLabel('DELETE', item.card.id, l.id); }))
-
-    .then(function () {
-        return restLabel('POST', item.card.id, label.id);
-    })
-
-    .then(function () {
-        return readCardValues(item.card.id);
-    })
-
-    .then(function (values) {
-        before = { end: fieldId ? values[fieldId] || '' : '', reason: values.strikeReason || '' };
-        var next = Object.assign({}, values, { strikeReason: choice.reason });
-        if (fieldId) next[fieldId] = choice.end;
-        return writeCardValues(item.card.id, next);
-    })
-
-    .then(function () {
-        return readDescription(item.card.id);
-    })
-
-    .then(function (desc) {
-
-        var history = window.ctStrikeHistory;
-
-        if (typeof history !== 'function') {
-            return null;
+        for (const key of remove) {
+            await label(key,'DELETE');
+            rollback.push(()=>label(key,'POST'));
         }
-
-        var next = desc;
-
-        // alle laufenden Einträge (auch gleiche Stufe) als ersetzt markieren
-        present.forEach(function (l) {
-            next = history(next, l.name || 'Strike', '', 'replaced', today);
-        });
-
-        next = history(next, label.name, germanDate(choice.end), 'active', today, choice.reason);
-
-        return next === desc ? null : writeDescription(item.card.id, next);
-    })
-
-    .catch(function (error) {
-        state.forumError = 'Strike für ' + item.card.name + ' teilweise nicht eingetragen: ' + friendlyError(error);
+        const values = await readCardValues(id);
+        const old = Object.fromEntries(Object.keys(changes).map(key=>[key,values[key] || '']));
+        await writeCardValues(id,{...values,...changes});
+        rollback.push(async()=>writeCardValues(id,{...await readCardValues(id),...old}));
+        const desc = await readDescription(id);
+        const next = changeHistory(desc);
+        if (next !== desc) await writeDescription(id,next);
+    } catch (error) {
+        let partial = false;
+        for (const revert of rollback.reverse()) {
+            try { await revert(); } catch { partial = true; }
+        }
+        if (partial) throw new Error('Strike nur teilweise zurückgesetzt. Bitte Label, Beschreibung und Felder der Karte prüfen.');
         throw error;
-    })
-
-    .then(function () {
-        return saveLog(state.forumLog.concat([{
-            k: 's',
-            c: item.card.id,
-            n: item.card.name,
-            f: item.rankId,
-            r: item.rankId,
-            d: isoToday(),
-            sl: label.name,
-            sg: choice.reason,
-            se: choice.end,
-            pv: { add: label.id, had: had ? 1 : 0, rm: old.map(function (l) { return l.id; }), rmn: present.map(function (l) { return l.name; }), end: before.end, sr: before.reason }
-        }])).catch(function (error) {
-            state.forumError = 'Strike vergeben, aber nicht im Forumstext gespeichert: ' + friendlyError(error);
-        });
-    });
+    }
 }
 
+async function liveStrikeIds(id) {
+    const card = await restCard(id,'GET',{fields:'labels'});
+    if (!Array.isArray(card.labels)) throw new Error('Labels nicht lesbar.');
+    return card.labels.filter(isStrikeLabel).map(l=>l.id).sort();
+}
 
-function undoStrike(entry) {
+async function giveStrike(item, choice) {
+    if (!state.canWrite || !state.token) throw new Error('Zum Vergeben eines Strikes fehlt der Schreibzugriff.');
+    const id = item.card.id, label = strikeLabelFor(choice.level);
+    if (!label) throw new Error('Das Strike-Label fehlt auf dem Board.');
+    const present = (item.card.labels || []).filter(isStrikeLabel);
+    const ids = await liveStrikeIds(id);
+    if (JSON.stringify(ids) !== JSON.stringify(present.map(l=>l.id).sort()))
+        throw new Error('Die Strike-Labels haben sich geändert. Bitte aktualisieren.');
+    const field = state.strikeField?.id;
+    const values = await verifiedValues(item);
+    const changes = {strikeReason:choice.reason};
+    if (field) changes[field]=choice.end;
+    const entry = {
+        k:'s',c:id,n:item.card.name,f:item.rankId,r:item.rankId,d:isoToday(),sl:label.name,sg:choice.reason,se:choice.end,
+        pv:{add:label.id,had:ids.includes(label.id)?1:0,rm:ids.filter(key=>key!==label.id),
+            rmn:present.map(l=>l.name),end:field ? values[field] || '' : '',sr:values.strikeReason || ''}
+    };
+    checkLogSize([...state.forumLog,entry]);
+    await applyStrike(id,ids,[label.id],changes,desc=>{
+        const today = germanDate(entry.d);
+        for (const old of present) desc = ctStrikeHistory(desc,old.name || 'Strike','','replaced',today);
+        return ctStrikeHistory(desc,label.name,germanDate(choice.end),'active',today,choice.reason);
+    });
+    try { await saveLog([...state.forumLog,entry]); }
+    catch (error) { state.forumError = 'Strike vergeben, aber nicht protokolliert. '+friendlyError(error); }
+}
 
-    if (!state.canWrite || !state.token) {
-        return Promise.reject(new Error('Zum Zurücknehmen fehlt der Schreibzugriff.'));
-    }
-
-    var pv = entry.pv || {};
-    var fieldId = state.strikeField ? state.strikeField.id : null;
-
-    return (pv.had ? Promise.resolve() : restLabel('DELETE', entry.c, pv.add))
-
-    .then(function () {
-        return Promise.all((pv.rm || []).map(function (id) { return restLabel('POST', entry.c, id); }));
-    })
-
-    .then(function () {
-        return readCardValues(entry.c);
-    })
-
-    .then(function (values) {
-        var next = Object.assign({}, values, { strikeReason: pv.sr || '' });
-        if (fieldId) next[fieldId] = pv.end || '';
-        return writeCardValues(entry.c, next);
-    })
-
-    .then(function () {
-        return readDescription(entry.c);
-    })
-
-    .then(function (desc) {
+async function undoStrike(entry) {
+    if (!state.canWrite || !state.token) throw new Error('Zum Zurücknehmen fehlt der Schreibzugriff.');
+    const pv = entry.pv;
+    const field = state.strikeField?.id;
+    const ids = await liveStrikeIds(entry.c);
+    const values = await readCardValues(entry.c);
+    if (ids.length!==1 || ids[0]!==pv.add || (field && values[field]!==entry.se) ||
+            (values.strikeReason || '')!==(entry.sg || ''))
+        throw new Error('Strike inzwischen geändert oder abgelaufen. Bitte Karte prüfen.');
+    const changes = {strikeReason:pv.sr || ''};
+    if (field) changes[field]=pv.end || '';
+    const wanted = [...(pv.rm || []),...(pv.had ? [pv.add] : [])];
+    return applyStrike(entry.c,ids,wanted,changes,desc=>{
 
         var endGerman = germanDate(entry.se);
         var replacedOn = '(ersetzt am ' + germanDate(entry.d) + ')';
@@ -5544,7 +3299,7 @@ function undoStrike(entry) {
         // leerer Abschnitt "## Strikes" wieder weg
         next = next.replace(/\n*##\s*Strikes\s*\n+(?=##|\u200c|$)/i, '\n\n');
 
-        return next === desc ? null : writeDescription(entry.c, next);
+        return next;
     });
 }
 
@@ -5602,11 +3357,13 @@ function changeTest(item, kind, newDate) {
     var cardId = item.card.id;
     var before;
 
-    return readCardValues(cardId)
+    return verifiedValues(item)
 
     .then(function (values) {
 
         before = values;
+        checkLogSize([...state.forumLog,{k:kind,c:cardId,n:item.card.name,f:item.rankId,r:item.rankId,
+            tu:kind==='tv'?newDate:before.testUntil,d:isoToday(),pv:{l:null,v:pickChanged(before)}}]);
 
         return writeCardValues(cardId, Object.assign({}, values, { testUntil: newDate || '' }));
     })
@@ -5633,6 +3390,31 @@ function changeTest(item, kind, newDate) {
 // AKTION: RÜCKGÄNGIG
 // ======================================================
 
+async function restoreValues(entry) {
+    const id = entry.c;
+    const values = await readCardValues(id);
+    const onlyTest = ['tb','tv'].includes(entry.k);
+    const expected = onlyTest ? {...entry.pv.v, testUntil:entry.k === 'tb' ? '' : entry.tu} :
+        {rank:entry.r,promotion:entry.d,testUntil:entry.tu,
+            position:positionFor(entry.r) || (entry.r === 'private-first-class' ? '' : entry.pv.v.position)};
+    const keys = onlyTest ? ['testUntil'] : CHANGED_KEYS;
+    if (keys.some(key => (values[key] || '') !== (expected[key] || '')))
+        throw new Error('Die Karte wurde inzwischen geändert. Rückgängig würde neuere Daten überschreiben.');
+    const restored = {...values};
+    for (const key of keys) restored[key] = entry.pv.v[key] || '';
+    if (entry.pv.l) {
+        if (!state.canWrite || !state.token) throw new Error('Zum Zurückschieben fehlt der Schreibzugriff.');
+        const actual = await restCard(id,'GET',{fields:'idList'});
+        if (actual.idList !== rungFor(entry.r)?.listId) throw new Error('Karte wurde inzwischen verschoben. Bitte prüfen.');
+        await ctRestMoveCard(t,state.token,id,entry.pv.l);
+        try { await writeCardValues(id,restored); }
+        catch (error) {
+            await ctRestMoveCard(t,state.token,id,actual.idList);
+            throw error;
+        }
+    } else await writeCardValues(id,restored);
+}
+
 function undo(index) {
 
     var entry = state.forumLog[index];
@@ -5641,6 +3423,9 @@ function undo(index) {
         return Promise.resolve();
     }
 
+    if (state.forumLog.slice(index+1).some(later => later.c === entry.c))
+        return Promise.reject(new Error('Bitte zuerst die neuere Aktion dieser Person rückgängig machen.'));
+    if (!entry.pv) return Promise.reject(new Error('Dieser Eintrag enthält keine Wiederherstellungsdaten.'));
     if (entry.k === 's') {
         return undoStrike(entry).then(function () {
             var log = state.forumLog.slice();
@@ -5650,36 +3435,8 @@ function undo(index) {
     }
 
 
-    var move = Promise.resolve();
+    return restoreValues(entry).then(function () {
 
-    if (entry.pv && entry.pv.l) {
-
-        if (!state.canWrite || !state.token) {
-            return Promise.reject(new Error('Zum Zurückschieben der Karte fehlt der Schreibzugriff.'));
-        }
-
-        move = ctRestMoveCard(t, state.token, entry.c, entry.pv.l);
-    }
-
-
-    return move
-
-    .then(function () {
-        return readCardValues(entry.c);
-    })
-
-    .then(function (values) {
-
-        var restored = Object.assign({}, values);
-
-        CHANGED_KEYS.forEach(function (key) {
-            restored[key] = (entry.pv && entry.pv.v && entry.pv.v[key]) || '';
-        });
-
-        return writeCardValues(entry.c, restored);
-    })
-
-    .then(function () {
 
         if (!entry.pv || !entry.pv.ds) {
             return null;
@@ -5705,45 +3462,58 @@ function undo(index) {
 // KLICKS IM INHALT
 // ======================================================
 
-function runAction(promise) {
+async function checkLog() {
+    const live = await t.get('board','private','ctForumLog',[]);
+    if (state.logUnreadable || JSON.stringify(live || []) !== JSON.stringify(state.forumLog))
+        throw new Error('Das Protokoll hat sich geändert. Bitte aktualisieren.');
+}
 
-    if (state.action) {
-        state.action.busy = true;
-        state.action.error = '';
+async function verifiedValues(item) {
+    const values = await readCardValues(item.card.id);
+    for (const key of [...CHANGED_KEYS,'strikeReason',state.strikeField?.id].filter(Boolean)) {
+        if ((values[key] || '') !== (item.values[key] || ''))
+            throw new Error('Die Karte wurde zwischenzeitlich geändert. Bitte zuerst aktualisieren.');
     }
+    return values;
+}
 
+async function runAction(operation) {
+    if (state.mutating || state.loading) return;
+    state.mutating = true;
+    state.forumError = '';
+    if (state.action) { state.action.busy = true; state.action.error = ''; }
+    els.content.inert = true;
+    els.search.disabled = els.refresh.disabled = true;
     render();
-
-    return promise
-
-    .then(function () {
-
+    let success = false;
+    try {
+        await checkLog();
+        await operation();
         state.action = null;
-
-        return load();
-    })
-
-    .catch(function (error) {
-
-        console.error('CT Dashboard Action Error:', error);
-
+        state.focusId = null;
+        success = true;
+    } catch (error) {
         if (state.action) {
             state.action.busy = false;
             state.action.error = friendlyError(error);
-        } else {
-            state.forumError = friendlyError(error);
-        }
-
-        render();
-    });
+        } else state.forumError = friendlyError(error);
+    } finally {
+        state.mutating = false;
+        els.search.disabled = els.refresh.disabled = els.content.inert = false;
+    }
+    if (success) {
+        await load();
+        if (!state.forumError && els.error.hidden) CTUI.toast('Änderung gespeichert');
+    } else render();
 }
-
 
 els.content.addEventListener('click', function (event) {
 
     var el;
-
-
+    if (state.mutating || state.loading) return;
+    if (event.target.closest('[data-dismiss]')) { state.forumError = ''; render(); return; }
+    if (handleOverviewClick(event)) return;
+    if (event.target.closest('[data-people-filter],[data-clear-rank],[data-reset]')) state.action=null;
     if ((el = event.target.closest('[data-go]'))) {
         var target = el.getAttribute('data-go');
         go(target, target === 'people' ? { rank: null, filter: 'all' } : {});
@@ -5812,7 +3582,7 @@ els.content.addEventListener('click', function (event) {
         var item = findItem(state.action.cardId);
         if (item) {
             confirmRankChange(item, item.promotion.toId, 'up').then(function (ok) {
-                if (ok) runAction(promote(item));
+                if (ok) runAction(() => promote(item));
             });
         }
         return;
@@ -5827,7 +3597,7 @@ els.content.addEventListener('click', function (event) {
             askStrike(strikeItem).then(function (choice) {
                 if (choice) {
                     state.action = null;
-                    runAction(giveStrike(strikeItem, choice));
+                    runAction(() => giveStrike(strikeItem, choice));
                 }
             });
         }
@@ -5862,7 +3632,7 @@ els.content.addEventListener('click', function (event) {
             var rankAction = state.action;
             confirmRankChange(rankItem, rankAction.toId, rankAction.mode).then(function (ok) {
                 if (!ok || state.action !== rankAction) return;
-                runAction(changeRank(rankItem, rankAction.toId, {
+                runAction(() => changeRank(rankItem, rankAction.toId, {
                     kind: RANK_MODES[rankAction.mode].kind,
                     test: rankAction.mode === 'up' && rankAction.test,
                     testUntil: rankAction.testUntil
@@ -5877,7 +3647,7 @@ els.content.addEventListener('click', function (event) {
     if ((el = event.target.closest('[data-test-pass]'))) {
         var passed = findItem(el.getAttribute('data-test-pass'));
         state.action = null;
-        if (passed) runAction(changeTest(passed, 'tb', ''));
+        if (passed) runAction(() => changeTest(passed, 'tb', ''));
         return;
     }
 
@@ -5894,12 +3664,12 @@ els.content.addEventListener('click', function (event) {
 
     if (event.target.closest('[data-confirm-extend]')) {
         var toExtend = findItem(state.action.cardId);
-        if (!parseDate(state.action.testUntil)) {
-            state.action.error = 'Bitte ein Datum wählen.';
+        if (!parseDate(state.action.testUntil) || state.action.testUntil <= state.action.base) {
+            state.action.error = 'Bitte ein späteres Datum für die Verlängerung wählen.';
             render();
             return;
         }
-        if (toExtend) runAction(changeTest(toExtend, 'tv', state.action.testUntil));
+        if (toExtend) runAction(() => changeTest(toExtend, 'tv', state.action.testUntil));
         return;
     }
 
@@ -5915,15 +3685,16 @@ els.content.addEventListener('click', function (event) {
     }
 
     if (event.target.closest('[data-clear-log]')) {
+        if (!window.confirm('Privates Protokoll und Rückgängig-Verlauf leeren? Die Trello-Karten bleiben unverändert.')) return;
         state.forumError = '';
-        saveLog([]).then(render).catch(function (error) { state.forumError = error.message; render(); });
+        runAction(() => saveLog([]));
         return;
     }
 
     if ((el = event.target.closest('[data-undo]'))) {
         state.forumError = '';
         state.action = null;
-        runAction(undo(Number(el.getAttribute('data-undo'))));
+        runAction(() => undo(Number(el.getAttribute('data-undo'))));
         return;
     }
 
@@ -5931,7 +3702,7 @@ els.content.addEventListener('click', function (event) {
         var log = state.forumLog.slice();
         log.splice(Number(el.getAttribute('data-drop')), 1);
         state.forumError = '';
-        saveLog(log).then(render).catch(function (error) { state.forumError = error.message; render(); });
+        runAction(() => saveLog(log));
         return;
     }
 
@@ -5940,8 +3711,14 @@ els.content.addEventListener('click', function (event) {
         return;
     }
 
+    if (event.target.closest('[data-discard-tpl]')) {
+        state.draft = null;
+        state.tplMessage = '';
+        load();
+        return;
+    }
     if (event.target.closest('[data-reset-tpl]')) {
-        saveTemplate(Object.assign({}, DEFAULT_TEMPLATE));
+        if (window.confirm('Forumsvorlage für das Board zurücksetzen?')) saveTemplate(Object.assign({}, DEFAULT_TEMPLATE));
         return;
     }
 
@@ -5962,6 +3739,13 @@ els.content.addEventListener('click', function (event) {
 });
 
 
+els.content.addEventListener('input', event => {
+    if (event.target.matches('[data-tpl]')) {
+        if (!state.draft) state.templateBase = state.template;
+        state.draft = readTemplateInputs();
+        els.content.querySelector('[data-discard-tpl]').hidden = false;
+    }
+});
 els.content.addEventListener('change', function (event) {
 
     if (event.target.matches('[data-test-date]') && state.action) {
@@ -5979,7 +3763,7 @@ els.content.addEventListener('change', function (event) {
 
 els.content.addEventListener('keydown', function (event) {
 
-    if (event.key !== 'Enter') {
+    if (event.key !== 'Enter' && event.key !== ' ') {
         return;
     }
 
@@ -6012,7 +3796,14 @@ function readTemplateInputs() {
 function saveTemplate(tpl) {
 
     // Board-Daten teilen sich 4096 Zeichen mit Schema und Kriterien
-    t.get('board', 'shared').then(function (shared) {
+    if (state.savingTemplate) return;
+    state.savingTemplate = true;
+    els.content.inert = true;
+    return t.get('board', 'shared').then(function (shared) {
+        const base = state.draft ? state.templateBase : state.template;
+        const live = {...DEFAULT_TEMPLATE,...shared?.ctForum};
+        if (state.logUnreadable || Object.keys(DEFAULT_TEMPLATE).some(k => base[k] !== live[k]))
+            throw new Error('Vorlage nicht gespeichert. Kopiere deine Änderungen und lade die aktuelle Vorlage neu.');
 
         var projected = Object.assign({}, shared || {}, { ctForum: tpl });
 
@@ -6025,6 +3816,7 @@ function saveTemplate(tpl) {
     }).then(function () {
 
         state.template = tpl;
+        state.draft = null;
         state.tplMessage = 'Gespeichert';
         render();
 
@@ -6037,6 +3829,9 @@ function saveTemplate(tpl) {
 
         state.tplMessage = error.message || 'Speichern fehlgeschlagen';
         render();
+    }).finally(function () {
+        state.savingTemplate = false;
+        els.content.inert = state.mutating || state.loading;
     });
 }
 
@@ -6082,6 +3877,9 @@ els.search.addEventListener('input', function () {
     searchTimer = setTimeout(function () {
 
         state.search = els.search.value;
+        state.focusId = null;
+        state.action = null;
+        if (state.view === 'start') { state.rankFilter=null; state.peopleFilter='all'; }
 
         render();
 
@@ -6095,12 +3893,13 @@ els.search.addEventListener('input', function () {
 
 function load() {
 
-    if (state.loading) {
+    if (state.loading || state.mutating) {
         return Promise.resolve();
     }
 
     state.loading = true;
     els.refresh.disabled = true;
+    els.content.inert = true;
 
     if (!state.result) {
         els.loading.hidden = false;
@@ -6110,6 +3909,7 @@ function load() {
 
     var cards = [];
     var lists = [];
+    let schemaRaw, promoRaw;
 
 
     return Promise.all([
@@ -6132,7 +3932,9 @@ function load() {
 
     .then(function (values) {
 
-        state.schema = ctDecodeSchema(values[0]);
+        schemaRaw = values[0];
+        promoRaw = values[3];
+        state.schema = ctDecodeSchema(schemaRaw);
 
         state.boardLabels = (values[4] && values[4].labels) || [];
 
@@ -6181,7 +3983,10 @@ function load() {
 
         // Mitgliederzahlen in "Allgemeines" mitziehen
         if (typeof window.ctHeadcountRun === 'function') {
-            window.ctHeadcountRun(t);
+            window.ctHeadcountRun(t, {
+                cards,lists,values:valuesById,schema:schemaRaw,promo:promoRaw,
+                info:{token:state.token,write:state.canWrite}
+            });
         }
     })
 
@@ -6204,9 +4009,23 @@ function load() {
 
         state.loading = false;
         els.refresh.disabled = false;
+        els.content.inert = false;
     });
 }
 
+
+document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || document.querySelector('.confirm-overlay')) return;
+    if (event.key === '/' && state.view !== 'forum' && !event.target.matches('input,textarea,select')) {
+        event.preventDefault();
+        els.search.focus();
+        els.search.select();
+    }
+    if (event.key === 'Escape' && !state.mutating) {
+        if (state.action) { state.action = null; render(); }
+        else { clearTimeout(searchTimer); els.search.value = state.search = ''; state.focusId=null; els.search.blur(); render(); }
+    }
+});
 
 els.refresh.addEventListener('click', function () {
     load();
@@ -6218,7 +4037,7 @@ els.refresh.addEventListener('click', function () {
 setInterval(function () {
 
     var editing =
-        state.action ||
+        state.action || state.mutating || state.savingTemplate || state.draft || document.querySelector('.confirm-overlay') ||
         (document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-tpl], textarea'));
 
     if (!document.hidden && !editing) {

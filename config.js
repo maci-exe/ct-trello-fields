@@ -674,7 +674,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
                 if (Array.isArray(rank.req) && items.length) {
 
-                    var wanted = {};
+                    var wanted = Object.create(null);
 
                     rank.req.forEach(function (name) {
                         wanted[normalizeItemName(name)] = true;
@@ -721,7 +721,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
             return defaults;
         }
 
-        var stored = {};
+        var stored = Object.create(null);
 
         raw.r.forEach(function (entry) {
 
@@ -775,7 +775,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
     window.ctBuildAbbrIndex = function (promo) {
 
-        var map = {};
+        var map = Object.create(null);
 
         (promo.ranks || []).forEach(function (rank, index) {
 
@@ -852,29 +852,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
     // DATUM
     // =========================
 
-    function parseIsoDate(value) {
-
-        var parts = String(value || '').split('-');
-
-        if (parts.length !== 3) {
-            return null;
-        }
-
-        var date = new Date(
-            Number(parts[0]),
-            Number(parts[1]) - 1,
-            Number(parts[2])
-        );
-
-        if (isNaN(date.getTime())) {
-            return null;
-        }
-
-        date.setHours(0, 0, 0, 0);
-
-        return date;
-    }
-
+    const parseIsoDate = CTRules.date;
 
     function toIsoDate(date) {
 
@@ -1023,7 +1001,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
             var base = last;
             var offset = config.days;
 
-            if (testEnd && (!base || testEnd.getTime() > base.getTime())) {
+            if (testEnd && (!base || testEnd.getTime() >= base.getTime())) {
 
                 base = testEnd;
 
@@ -1126,8 +1104,9 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
                  * laufen über die Automatik.
                  */
 
-                var known = {};
-                var manual = {};
+                var known = Object.create(null);
+                var manual = Object.create(null);
+                var seenTraining = new Set();
                 var hasManual = Array.isArray(config.req);
 
                 (input.promo.items || []).forEach(function (name) {
@@ -1145,6 +1124,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
                         var key = normalizeItemName(item.name);
 
+                        seenTraining.add(key);
                         var tag = ctParseRankTag(item.name, abbrIndex);
 
                         var required;
@@ -1179,6 +1159,11 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
                     });
                 });
 
+                // Ein manuell vorgeschriebener Punkt kann auf einer Karte ganz fehlen.
+                if (hasManual) for (const name of config.req) {
+                    const key = normalizeItemName(name);
+                    if (known[key] && !seenTraining.has(key)) result.missingTrainings.push(name);
+                }
                 if (result.missingTrainings.length) {
 
                     blocked = true;
@@ -1278,7 +1263,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
                 return t.getRestApi().getToken()
                     .then(function (token) {
-                        return { token: token || null, write: false };
+                        return token ? ctRestTokenCanWrite(token).then(write => ({token,write})) : {token:null,write:false};
                     })
                     .catch(function () {
                         return { token: null, write: false };
@@ -1300,6 +1285,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
 
 
     window.ctRestClearToken = function (t) {
+        writeCache.clear();
 
         return Promise.all([
 
@@ -1383,7 +1369,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
      * Ergebnis pro Token zwischengespeichert.
      */
 
-    var writeCache = {};
+    var writeCache = new Map();
 
     window.ctRestTokenCanWrite = function (token) {
 
@@ -1391,22 +1377,11 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
             return Promise.resolve(false);
         }
 
-        if (writeCache.hasOwnProperty(token)) {
-            return Promise.resolve(writeCache[token]);
+        if (writeCache.get(token)?.until > Date.now()) {
+            return Promise.resolve(writeCache.get(token).canWrite);
         }
 
-        var url =
-            'https://api.trello.com/1/tokens/' +
-            encodeURIComponent(token) +
-            '?fields=permissions' +
-            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
-            '&token=' + encodeURIComponent(token);
-
-        return fetch(url)
-
-            .then(function (response) {
-                return response.ok ? response.json() : { permissions: [] };
-            })
+        return ctRequest(token,'tokens/'+encodeURIComponent(token),{fields:'permissions'})
 
             .then(function (data) {
 
@@ -1414,7 +1389,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
                     return permission.modelType === 'Board' && permission.write === true;
                 });
 
-                writeCache[token] = canWrite;
+                writeCache.set(token, {canWrite, until:Date.now()+60000});
 
                 return canWrite;
             })
@@ -1425,146 +1400,6 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
     };
 
 
-    /*
-     * Karte in eine andere Spalte verschieben (ans Ende).
-     */
-
-    window.ctRestMoveCard = function (t, token, cardId, listId) {
-
-        var url =
-            'https://api.trello.com/1/cards/' +
-            encodeURIComponent(cardId) +
-            '?idList=' + encodeURIComponent(listId) +
-            '&pos=bottom' +
-            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
-            '&token=' + encodeURIComponent(token);
-
-        return fetch(url, { method: 'PUT' }).then(function (response) {
-
-            if (!response.ok) {
-
-                var error = new Error(
-                    'Trello-API antwortet mit HTTP ' + response.status
-                );
-
-                error.status = response.status;
-
-                throw error;
-            }
-
-            return response.json();
-        });
-    };
-
-
-    /*
-     * Alle Checklisten des Boards inkl. Punkte.
-     * Rückgabe: [{ id, name, idCard, checkItems: [{ name, state, pos }] }]
-     * Fehler: error.status = 401/403 bei ungültigem Token.
-     */
-
-    window.ctRestFetchBoardChecklists = function (t, token) {
-
-        var base =
-            'https://api.trello.com/1/boards/' +
-            encodeURIComponent(t.getContext().board);
-
-        var auth =
-            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
-            '&token=' + encodeURIComponent(token);
-
-
-        function get(url) {
-
-            return fetch(url).then(function (response) {
-
-                if (!response.ok) {
-
-                    var error = new Error(
-                        'Trello-API antwortet mit HTTP ' + response.status
-                    );
-
-                    error.status = response.status;
-
-                    throw error;
-                }
-
-                return response.json();
-            });
-        }
-
-
-        /*
-         * /checklists liefert auch Checklisten archivierter Karten
-         * (dort stehen oft alte Schreibweisen). Deshalb nur
-         * Checklisten von offenen Karten behalten.
-         */
-
-        return Promise.all([
-
-            get(
-                base + '/checklists' +
-                '?fields=name,idCard' +
-                '&checkItems=all' +
-                '&checkItem_fields=name,state,pos' +
-                auth
-            ),
-
-            get(
-                base + '/cards' +
-                '?filter=open' +
-                '&fields=id' +
-                auth
-            )
-
-        ]).then(function (values) {
-
-            var open = {};
-
-            (values[1] || []).forEach(function (card) {
-                open[card.id] = true;
-            });
-
-            return (values[0] || []).filter(function (list) {
-                return open[list.idCard];
-            });
-        });
-    };
-
-
-    /*
-     * Alle offenen Listen des Boards inkl. Listenlimit
-     * (softLimit = "x von y" im Spaltenkopf).
-     * Rückgabe: [{ id, name, softLimit }]
-     */
-
-    window.ctRestFetchBoardLists = function (t, token) {
-
-        var url =
-            'https://api.trello.com/1/boards/' +
-            encodeURIComponent(t.getContext().board) +
-            '/lists' +
-            '?filter=open' +
-            '&fields=name,softLimit' +
-            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
-            '&token=' + encodeURIComponent(token);
-
-        return fetch(url).then(function (response) {
-
-            if (!response.ok) {
-
-                var error = new Error(
-                    'Trello-API antwortet mit HTTP ' + response.status
-                );
-
-                error.status = response.status;
-
-                throw error;
-            }
-
-            return response.json();
-        });
-    };
 
 
     /*
@@ -1586,7 +1421,7 @@ window.CT_TRELLO_APP_NAME = 'CT Fields';
                 return b.checkItems.length - a.checkItems.length;
             });
 
-        var seen = {};
+        var seen = Object.create(null);
         var result = [];
 
         lists.forEach(function (list) {

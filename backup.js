@@ -226,6 +226,26 @@
             throw new Error('Die Datei stammt aus einer neueren CT-Fields-Version. Bitte zuerst CT Fields aktualisieren.');
         }
 
+        const {ctSchema,ctPromo,ctForum} = backup.data;
+        const isText = value => typeof value === 'string' && value.trim();
+        const validId = id => isText(id) && !(id in Object.prototype);
+        const distinct = rows => new Set(rows.map(r=>r.id)).size === rows.length;
+        if (ctSchema != null) {
+            if (!(ctSchema.v === 2 && Array.isArray(ctSchema.f) || ctSchema.version === 2 && Array.isArray(ctSchema.fields)))
+                throw new Error('Unbekanntes Feldformat.');
+            const fields = ctDecodeSchema(ctSchema).fields;
+            if (!fields.length || !distinct(fields) || fields.some(f => !validId(f.id) || !isText(f.label) ||
+                !['date','text','select'].includes(f.type) || !Array.isArray(f.options || []) ||
+                !distinct(f.options || []) || (f.options || []).some(o=>!validId(o.id)||!isText(o.label))))
+                throw new Error('Felder oder Optionen sind ungültig oder doppelt.');
+        }
+        if (ctPromo != null && (ctPromo.v !== 1 || !Array.isArray(ctPromo.r) ||
+            ctPromo.r.some(r=>!Array.isArray(r)||!validId(r[0])||!Number.isInteger(r[2])||r[2]<0) ||
+            [ctPromo.i,ctPromo.l].some(a=>a!=null && (!Array.isArray(a)||!a.every(isText)))))
+            throw new Error('Ungültige Beförderungskriterien.');
+        if (ctForum != null && (typeof ctForum !== 'object' || Array.isArray(ctForum) ||
+            Object.entries(ctForum).some(([k,v])=>!validId(k)||typeof v !== 'string')))
+            throw new Error('Ungültige Forumsvorlage.');
         return backup;
     }
 
@@ -305,7 +325,15 @@
     }
 
 
+    let checkId = 0;
+    els.importText.addEventListener('input', () => {
+        ++checkId;
+        pending = null;
+        els.preview.replaceChildren();
+        message('');
+    });
     function check() {
+        const version = ++checkId;
 
         message('');
         els.preview.innerHTML = '';
@@ -322,6 +350,7 @@
 
         loadCurrent().then(function (current) {
 
+            if (version !== checkId) return;
             var labelInfo = mapStrikeLabels(backup.data.ctPromo, backup.labels, current.board.labels);
 
             var incoming = {
@@ -366,7 +395,7 @@
                 return { key: key, state: state, notes: notes };
             });
 
-            pending = { incoming: incoming, rows: rows };
+            pending = { incoming, rows, current: current.data };
 
             var from = backup.board && backup.board.name ? backup.board.name : 'unbekanntes Board';
             var when = backup.exportedAt ? new Date(backup.exportedAt).toLocaleString('de-AT') : '';
@@ -448,23 +477,27 @@
         var values = {};
         chosen.forEach(function (key) { values[key] = pending.incoming[key]; });
 
-        var size = KEYS.reduce(function (sum, key) {
-            var value = chosen.indexOf(key) !== -1 ? values[key] : null;
-            return sum + (value == null ? 0 : JSON.stringify(value).length);
-        }, 0);
-
-        if (size > 4096) {
-            message('Zu groß für Trello (' + size + ' von 4096 Zeichen). Bitte weniger Bereiche auf einmal übernehmen.', 'error');
+        const baseline = pending.current;
+        if (t.getContext().permissions?.board !== 'write') {
+            message('Keine Schreibberechtigung.','error');
             return;
         }
-
         var button = document.getElementById('backupApplyButton');
         if (button) {
             button.disabled = true;
             button.textContent = 'Wird übernommen…';
         }
 
-        t.set('board', 'shared', values).then(function () {
+        t.get('board','shared').then(async shared => {
+            shared = shared || {};
+            if (chosen.some(key => !same(shared[key] ?? null,baseline[key] ?? null)))
+                throw new Error('Der Board-Stand hat sich verändert. Bitte erneut prüfen.');
+            const size = JSON.stringify({...shared,...values}).length;
+            if (size > 4096) throw new Error('Zu groß für das Board ('+size+' / 4096 Zeichen).');
+            await t.set('board','shared',values);
+            const saved = await t.get('board','shared');
+            if (chosen.some(key=>!same(saved?.[key],values[key]))) throw new Error('Import nicht bestätigt. Bitte neu laden.');
+        }).then(function () {
 
             message('Übernommen ✓ Die Einstellungen werden neu geladen…', 'ok');
 

@@ -38,18 +38,7 @@
 
     var INFO_LIST = 'allgemeines';
 
-    var MEMBER_LISTS = [
-        'lance corporal',
-        'corporal',
-        'sergeant',
-        'staff sergeant',
-        'sergeant major',
-        'lieutenant',
-        'first lieutenant',
-        'captain',
-        'major',
-        'commander'
-    ];
+    const MEMBER_LISTS = CTRules.members;
 
     // Adjutanten-Karten: "RMC [1/3]" in der Spalte "Adjutanten"
     var ADJ_LIST = 'adjutanten';
@@ -81,15 +70,7 @@
     }
 
 
-    function storedValues(data) {
-
-        if (data && data.v === 2 && data.values) {
-            return data.values;
-        }
-
-        return data || {};
-    }
-
+    const storedValues = CTRules.values;
 
     /*
      * Titel "Rancor Battalion" -> Kürzel "rb",
@@ -206,7 +187,7 @@
         add('Stellv. Leitung', people.deputy, hasRole.deputy);
         add('Mitglied', people.member, false);
 
-        while (lines.length < max) {
+        while (lines.length < Math.min(max, 1000)) {
             lines.push('**Mitglied:** Vakant');
         }
 
@@ -331,11 +312,7 @@
         return new Date(date.getFullYear(), date.getMonth(), date.getDate());
     }
 
-    function parseIso(iso) {
-        var p = String(iso || '').split('-');
-        return p.length === 3 ? new Date(+p[0], +p[1] - 1, +p[2]) : null;
-    }
-
+    const parseIso = CTRules.date;
 
     /*
      * Fügt einen Verlaufseintrag hinzu / aktualisiert ihn.
@@ -671,7 +648,7 @@
             var max = parseInt(match[5], 10) || 0;
             var lines = people.map(function (person) { return '- ' + person.name; });
 
-            while (lines.length < max) {
+            while (lines.length < Math.min(max, 1000)) {
                 lines.push('- Vakant');
             }
 
@@ -726,44 +703,8 @@
     }
 
 
-    function removeLabel(token, cardId, labelId) {
-
-        var url =
-            'https://api.trello.com/1/cards/' + encodeURIComponent(cardId) +
-            '/idLabels/' + encodeURIComponent(labelId) +
-            '?key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
-            '&token=' + encodeURIComponent(token);
-
-        return fetch(url, { method: 'DELETE' }).then(function (response) {
-            if (!response.ok && response.status !== 404) {
-                throw new Error('Trello-API antwortet mit HTTP ' + response.status);
-            }
-        });
-    }
-
-
-    function updateCard(token, cardId, params) {
-
-        var query = Object.keys(params).map(function (key) {
-            return encodeURIComponent(key) + '=' + encodeURIComponent(params[key]);
-        });
-
-        var url =
-            'https://api.trello.com/1/cards/' + encodeURIComponent(cardId) +
-            '?' + query.join('&') +
-            '&key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
-            '&token=' + encodeURIComponent(token);
-
-        return fetch(url, { method: 'PUT' }).then(function (response) {
-
-            if (!response.ok) {
-                throw new Error('Trello-API antwortet mit HTTP ' + response.status);
-            }
-
-            return response.json();
-        });
-    }
-
+    const removeLabel = (token,id,label) => ctLabelApi(token,id,label,'DELETE');
+    const updateCard = (token,id,params) => ctCardApi(token,id,params,'PUT');
 
     var running = false;
     var lastWritten = {};
@@ -774,7 +715,7 @@
      * Gibt die Liste der Änderungen zurück ([] wenn nichts zu tun).
      */
 
-    function run(t) {
+    function run(t, snapshot) {
 
         if (running || !window.CT_TRELLO_APP_KEY || typeof ctRestGetTokenInfo !== 'function') {
             return Promise.resolve([]);
@@ -784,15 +725,19 @@
 
         var cards, lists, schema, promoRaw;
 
-        return Promise.all([
+        // Vom Dashboard liegen dieselben Daten schon vor. Kopien verhindern, dass
+        // die Automatik den angezeigten Stand während der Bearbeitung verändert.
+        const initial = snapshot ? Promise.resolve([
+            snapshot.info, snapshot.cards.map(c=>({...c})), snapshot.lists, snapshot.schema, snapshot.promo
+        ]) : Promise.all([
             ctRestGetTokenInfo(t),
             t.cards('id', 'name', 'idList', 'desc', 'labels'),
             t.lists('id', 'name'),
             t.get('board', 'shared', 'ctSchema', null),
             t.get('board', 'shared', 'ctPromo', null)
-        ])
+        ]);
 
-        .then(function (data) {
+        return initial.then(function (data) {
 
             var info = data[0];
 
@@ -820,8 +765,20 @@
             });
 
             var values = {};
+            const before = new Map(cards.map(c=>[c.id,{...c}]));
+            async function unchanged(id,keys) {
+                const previous = before.get(id);
+                const live = await ctCardApi(info.token,id,{fields:'name,desc,idList,labels'});
+                const labelIDs = card => (card.labels || []).map(l=>l.id).sort().join(',');
+                return live.idList === previous.idList && keys.every(k=>k==='labels'
+                    ? labelIDs(live)===labelIDs(previous) : (live[k] || '')===(previous[k] || ''));
+            }
 
             return Promise.all(members.map(function (card) {
+                if (snapshot && snapshot.values[card.id]) {
+                    values[card.id]={...snapshot.values[card.id]};
+                    return;
+                }
                 return t.get(card.id, 'shared', 'characterData', {}).then(function (data) {
                     values[card.id] = storedValues(data);
                 });
@@ -830,8 +787,12 @@
             .then(function () {
 
                 var changes = plan(cards, lists, values, schema).filter(function (item) {
+                    if (item.newName === item.name && item.newDesc === item.desc) {
+                        delete lastWritten[item.cardId];
+                        return false;
+                    }
                     var key = item.newName + '\u0000' + item.newDesc;
-                    return (item.newName !== item.name || item.newDesc !== item.desc) && lastWritten[item.cardId] !== key;
+                    return lastWritten[item.cardId] !== key;
                 });
 
                 // Strikes: Verlauf + Ablauf
@@ -842,6 +803,14 @@
                 var strikes = strikePlan(members, values, strikeField ? strikeField.id : null, function (label) {
                     return strikeIds.indexOf(label.id) !== -1 || /strike/i.test(String(label.name || ''));
                 }, Date.now());
+
+                // Nicht aus dem alten Board-Snapshot ganze Karten zurückschreiben.
+                const original = JSON.parse(JSON.stringify(values));
+                async function patch(id, fields) {
+                    const live = storedValues(await t.get(id, 'shared', 'characterData', {}));
+                    if (Object.keys(fields).some(key => (live[key] || '') !== (original[id][key] || ''))) return;
+                    await t.set(id, 'shared', 'characterData', {v:2, values:{...live,...fields}});
+                }
 
                 // Beschreibungen mit Strike-Verlauf weiterreichen, damit
                 // "Aufgenommen am" darauf aufbaut und nichts überschreibt
@@ -868,29 +837,23 @@
                             return null;
                         }
 
-                        var steps = [];
-
-                        if (item.newDesc !== null) {
-                            steps.push(updateCard(info.token, item.cardId, { desc: item.newDesc }));
-                        }
-
-                        item.removeLabels.forEach(function (labelId) {
-                            steps.push(removeLabel(info.token, item.cardId, labelId));
-                        });
-
-                        if (item.clearDate && strikeField) {
-                            var next = {};
-                            Object.keys(values[item.cardId] || {}).forEach(function (k) { next[k] = values[item.cardId][k]; });
-                            next[strikeField.id] = '';
-                            next.strikeReason = '';
-                            steps.push(t.set(item.cardId, 'shared', 'characterData', { v: 2, values: next }));
-                        }
-
-                        return Promise.all(steps).then(function () {
+                        // Verlauf sichern, bevor Label und Enddatum entfernt werden.
+                        return (async () => {
+                            if (!await unchanged(item.cardId,['labels','desc'])) return;
+                            const live = storedValues(await t.get(item.cardId,'shared','characterData',{}));
+                            if ([strikeField?.id,'strikeReason'].filter(Boolean).some(k=>
+                                (live[k]||'') !== (original[item.cardId][k]||''))) return;
+                            if (item.newDesc !== null) {
+                                await updateCard(info.token,item.cardId,{desc:item.newDesc});
+                                before.get(item.cardId).desc = item.newDesc;
+                            }
+                            for (const id of item.removeLabels) await removeLabel(info.token,item.cardId,id);
+                            if (item.clearDate && strikeField) await patch(item.cardId,{[strikeField.id]:'',strikeReason:''});
                             lastWritten[key] = sig;
-                        });
+                        })();
                     });
                 }, Promise.resolve())
+
 
                 .then(function () {
                     return fresh.reduce(function (chain, item) {
@@ -899,18 +862,15 @@
                         var steps = [];
 
                         if (item.newDesc !== null && lastWritten['join:' + item.cardId] !== item.newDesc) {
-                            steps.push(updateCard(info.token, item.cardId, { desc: item.newDesc }).then(function () {
+                            steps.push(unchanged(item.cardId,['desc']).then(async ok=>{
+                                if (!ok) return;
+                                await updateCard(info.token,item.cardId,{desc:item.newDesc});
                                 lastWritten['join:' + item.cardId] = item.newDesc;
                             }));
                         }
 
                         if (item.promotion) {
-                            var next = {};
-                            Object.keys(values[item.cardId] || {}).forEach(function (key) {
-                                next[key] = values[item.cardId][key];
-                            });
-                            next.promotion = item.promotion;
-                            steps.push(t.set(item.cardId, 'shared', 'characterData', { v: 2, values: next }));
+                            steps.push(patch(item.cardId, {promotion:item.promotion}));
                         }
 
                         return Promise.all(steps);
@@ -932,7 +892,9 @@
                             params.desc = item.newDesc;
                         }
 
-                        return updateCard(info.token, item.cardId, params).then(function () {
+                        return unchanged(item.cardId,['name','desc']).then(async ok=>{
+                            if (!ok) return;
+                            await updateCard(info.token,item.cardId,params);
                             lastWritten[item.cardId] = item.newName + '\u0000' + item.newDesc;
                         });
                     });
@@ -947,6 +909,7 @@
 
         .catch(function (error) {
             console.warn('CT Fields Mitgliederzahl:', error);
+            if (snapshot) window.CTUI?.toast('Automatische Aktualisierung unvollständig. Bitte Board prüfen.');
             return [];
         })
 

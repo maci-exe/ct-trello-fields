@@ -1,37 +1,9 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>CT Trello Fields</title>
-</head>
-<body>
-
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>CT Fields</title>
 <script src="https://p.trellocdn.com/power-up.min.js"></script>
-
-<script>
-(function () {
-    var version = Date.now();
-
-    var configScript = document.createElement('script');
-    configScript.src = './config.js?v=' + version;
-
-    configScript.onload = function () {
-        var headcountScript = document.createElement('script');
-        headcountScript.src = './headcount.js?v=' + version;
-
-        // powerup.js auch laden, falls headcount.js fehlt
-        headcountScript.onload = headcountScript.onerror = function () {
-            var powerupScript = document.createElement('script');
-            powerupScript.src = './powerup.js?v=' + version;
-            document.body.appendChild(powerupScript);
-        };
-
-        document.body.appendChild(headcountScript);
-    };
-
-    document.body.appendChild(configScript);
-})();
-</script>
-
-</body>
-</html>
+<script src="rules.js?v=3.0"></script>
+<script src="trello.js?v=3.0"></script>
+<script src="config.js?v=3.0"></script>
+<script src="headcount.js?v=3.0"></script>
+<script src="powerup.js?v=3.0"></script>
+</head><body></body></html>

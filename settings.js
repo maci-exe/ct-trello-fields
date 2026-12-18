@@ -1343,7 +1343,7 @@ function render() {
             savedTab = null;
         }
 
-        if (savedTab && savedTab !== activeTab) {
+        if (['fields','backup','promo-general','promo-ranks','promo-trainings','promo'].includes(savedTab) && savedTab !== activeTab) {
             setTimeout(function () {
                 switchTab(savedTab);
             }, 0);
@@ -1399,7 +1399,7 @@ function validateSchema() {
     }
 
 
-    var fields = {};
+    var fields = Object.create(null);
 
 
     for (
@@ -1450,7 +1450,7 @@ function validateSchema() {
             'select'
         ) {
 
-            var options = {};
+            var options = Object.create(null);
 
 
             for (
@@ -1855,124 +1855,38 @@ saveButton.addEventListener(
         );
 
 
-        var removeLegacy;
-
-
-        if (
-            Object.prototype.hasOwnProperty.call(
-                boardSharedData,
-                'ctConfig'
-            )
-        ) {
-
-            removeLegacy =
-                t.remove(
-                    'board',
-                    'shared',
-                    'ctConfig'
-                );
-
-        } else {
-
-            removeLegacy =
-                Promise.resolve();
-        }
-
-
-        var operation =
-            removeLegacy
-
-            .then(function () {
-
-                return t.set(
-                    'board',
-                    'shared',
-                    {
-                        ctSchema: encoded,
-                        ctPromo: encodedPromo
-                    }
-                );
-
-            })
-
-            .then(function () {
-
-                return t.get(
-                    'board',
-                    'shared'
-                );
-
-            })
-
-            .then(function (
-                saved
-            ) {
-
-                saved =
-                    saved || {};
-
-
-                if (
-                    JSON.stringify(
-                        saved.ctSchema
-                    ) !==
-                    JSON.stringify(
-                        encoded
-                    )
-
-                    ||
-
-                    JSON.stringify(
-                        saved.ctPromo
-                    ) !==
-                    JSON.stringify(
-                        encodedPromo
-                    )
-                ) {
-
-                    throw new Error(
-                        'verify-failed'
-                    );
-                }
-
-
-                boardSharedData.ctSchema =
-                    encoded;
-
-
-                boardSharedData.ctPromo =
-                    encodedPromo;
-
-
-                promo.isDefault =
-                    false;
-
-
-                renderPromo();
-
-
-                delete boardSharedData.ctConfig;
-
-
-                isDirty =
-                    false;
-
-
-                setStatus(
-                    'Einstellungen gespeichert ✓',
-                    'success'
-                );
-
-
-                setSaveButtonState(
-                    'saved'
-                );
-
-
-                updateSizeInfo();
-
-            });
-
+        var operation = (async function () {
+            const latest = await t.get('board','shared') || {};
+            const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+            if (['ctConfig','ctSchema','ctPromo'].some(key => !same(latest[key],boardSharedData[key])))
+                throw new Error('Andere Änderungen am Board erkannt. Einstellungen erneut öffnen.');
+            const update = {ctSchema:encoded,ctPromo:encodedPromo};
+            const projected = {...latest,...update};
+            delete projected.ctConfig;
+            if (JSON.stringify(projected).length > 4096) throw new Error('Board-Speicher reicht nicht aus.');
+            const hasLegacy = Object.hasOwn(latest,'ctConfig');
+            const removeFirst = hasLegacy && JSON.stringify({...latest,...update}).length > 4096;
+            if (removeFirst) await t.remove('board','shared','ctConfig');
+            try {
+                await t.set('board','shared',update);
+            } catch (error) {
+                if (removeFirst) await t.set('board','shared','ctConfig',latest.ctConfig);
+                throw error;
+            }
+            const saved = await t.get('board','shared');
+            if (!same(saved.ctSchema,encoded) || !same(saved.ctPromo,encodedPromo))
+                throw new Error('Die gespeicherten Werte konnten nicht bestätigt werden. Bitte neu laden.');
+            if (hasLegacy && !removeFirst) await t.remove('board','shared','ctConfig');
+            boardSharedData = projected;
+            promo.isDefault = false;
+            renderPromo();
+            isDirty = false;
+            setStatus('Einstellungen gespeichert ✓','success');
+            setSaveButtonState('saved');
+            updateSizeInfo();
+        })();
+        document.querySelector('.view-inner').inert = true;
+        operation.finally(() => {document.querySelector('.view-inner').inert=false;}).catch(()=>{});
 
         withTimeout(
             operation,
@@ -3182,7 +3096,7 @@ function renderMatrixStatus() {
     if (boardItemsState === 'unauthorized') {
 
         html =
-            'Um die Fortbildungen aus den Checklisten zu lesen, braucht CT Fields einmalig deine Erlaubnis (nur Lesezugriff). ' +
+            'CT Fields fragt Lese- und Schreibzugriff an. Die Matrix liest Checklisten, Kartenaktionen und automatische Aktualisierungen schreiben aufs Board. ' +
             '<button type="button" class="inline-button" data-action="authorize">Trello-Zugriff erlauben</button>';
     }
 
