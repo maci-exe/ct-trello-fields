@@ -85,6 +85,11 @@ var state = {
     // Untermenü "Beförderungen" aufgeklappt
     promoOpen: false,
 
+    // Strikes: 'current' | 'history', Zeitraum im Verlauf: '3m' | 'all'
+    strikeTab: 'current',
+
+    strikeRange: '3m',
+
     // Personal: Filter und Rangfilter
     peopleFilter: 'all',
 
@@ -3296,6 +3301,14 @@ function renderStart() {
 
     var interessenten = rungFor('private-first-class');
 
+    var strikesActive = state.result.items.filter(function (item) {
+        return item.strike && item.strike.status !== 'expired' && !item.strike.noLabel;
+    }).length;
+
+    var strikesSoon = state.result.items.filter(function (item) {
+        return item.strike && item.strike.status === 'soon';
+    }).length;
+
 
     var tiles =
         '<div class="tiles">' +
@@ -3307,6 +3320,8 @@ function renderStart() {
                 expired ? expired + ' abgelaufen' : 'keine abgelaufen') +
             tile('data', data ? 'wait' : 'info', 'Datenfehler', data,
                 data ? 'Karten prüfen' : 'alles vollständig') +
+            tile('strike', strikesSoon ? 'wait' : 'info', 'Aktive Strikes', strikesActive,
+                strikesSoon ? plural(strikesSoon, 'endet', 'enden') + ' in 3 Tagen' : 'keiner endet bald') +
         '</div>';
 
 
@@ -3401,6 +3416,13 @@ function nextPanel() {
         return item.strike && item.strike.status === 'expired' && item.strike.labels.length;
     }).forEach(function (item) {
         rows.push({ item: item, what: 'Strike seit ' + plural(Math.abs(item.strike.days), 'Tag', 'Tagen') + ' abgelaufen', tag: tag('Label entfernen', 'block'), go: 'strike' });
+    });
+
+
+    state.result.items.filter(function (item) {
+        return item.strike && item.strike.status === 'soon' && item.strike.days === 0 && item.strike.labels.length;
+    }).forEach(function (item) {
+        rows.push({ item: item, what: (item.strike.labels[0] || 'Strike') + ' endet heute', tag: tag('endet heute', 'wait'), go: 'strike' });
     });
 
 
@@ -3962,6 +3984,134 @@ function strikeText(strike) {
 }
 
 
+/*
+ * Verlauf aus der Beschreibung (Abschnitt "## Strikes"),
+ * geschrieben von headcount.js:
+ *   - 2. Strike: 18.12.2026 bis 20.12.2026
+ *   - 2. Strike: 18.12.2026 bis 20.12.2026 (abgelaufen am 21.12.2026)
+ */
+function strikeHistory(item) {
+
+    var lines = String(item.card.desc || '').split('\n');
+    var inside = false;
+    var result = [];
+
+    lines.forEach(function (line) {
+
+        if (/^\s*#{1,6}\s/.test(line)) {
+            inside = /^\s*#{1,6}\s*\**\s*Strikes\s*\**\s*$/i.test(line);
+            return;
+        }
+
+        if (!inside) {
+            return;
+        }
+
+        var match = /^\s*[-*+]\s*(.*?strike)\s*:\s*(.*)$/i.exec(line);
+
+        if (!match) {
+            return;
+        }
+
+        var dates = match[2].match(/\d{1,2}\.\d{1,2}\.\d{4}/g) || [];
+        var expiredMatch = /abgelaufen am\s*(\d{1,2}\.\d{1,2}\.\d{4})/i.exec(match[2]);
+        var hasStart = !/^\s*bis/i.test(match[2]) && dates.length >= 2;
+
+        result.push({
+            item: item,
+            label: match[1].trim(),
+            start: hasStart ? germanToIso(dates[0]) : '',
+            end: germanToIso(hasStart ? dates[1] : dates[0]),
+            expiredOn: expiredMatch ? germanToIso(expiredMatch[1]) : '',
+            note: match[2].replace(/^[^,]*?\d{4}(\s*bis\s*\d{1,2}\.\d{1,2}\.\d{4})?/, '').replace(/\(abgelaufen am[^)]*\)/i, '').replace(/^[\s,;–-]+/, '').trim()
+        });
+    });
+
+    return result;
+}
+
+
+function germanToIso(text) {
+
+    var parts = String(text || '').split('.');
+
+    return parts.length === 3
+        ? parts[2] + '-' + String(parts[1]).padStart(2, '0') + '-' + String(parts[0]).padStart(2, '0')
+        : '';
+}
+
+
+function allStrikeHistory() {
+
+    return state.result.items.reduce(function (list, item) {
+        return list.concat(strikeHistory(item));
+    }, []);
+}
+
+
+function strikeSegments(currentCount, historyCount) {
+
+    var tabs =
+        '<div class="segment" role="group" aria-label="Strikes">' +
+        [['current', 'Aktuell', currentCount], ['history', 'Verlauf', historyCount]].map(function (s) {
+            return '<button type="button" data-strike-tab="' + s[0] + '" aria-pressed="' + (state.strikeTab === s[0]) + '">' +
+                h(s[1]) + '<span class="n">' + s[2] + '</span></button>';
+        }).join('') +
+        '</div>';
+
+    var range = state.strikeTab === 'history'
+        ? '<div class="segment" role="group" aria-label="Zeitraum">' +
+          [['3m', 'Letzte 3 Monate'], ['all', 'Alle']].map(function (s) {
+              return '<button type="button" data-strike-range="' + s[0] + '" aria-pressed="' + (state.strikeRange === s[0]) + '">' + h(s[1]) + '</button>';
+          }).join('') +
+          '</div>'
+        : '';
+
+    return '<div class="strike-bar">' + tabs + range + '</div>';
+}
+
+
+function renderStrikeHistory() {
+
+    var limit = isoInDays(-91);
+    var search = (state.search || '').toLowerCase();
+
+    var entries = allStrikeHistory().filter(function (entry) {
+        var inRange = state.strikeRange === 'all' || (entry.end || entry.start || '') >= limit;
+        var matches = !search || String(entry.item.card.name).toLowerCase().indexOf(search) !== -1 || String(entry.item.ctId || '').toLowerCase().indexOf(search) !== -1;
+        return inRange && matches;
+    }).sort(function (a, b) {
+        return String(b.end).localeCompare(String(a.end)) || String(a.item.card.name).localeCompare(String(b.item.card.name), 'de');
+    });
+
+    if (!entries.length) {
+        return '<section class="panel"><div class="empty">' +
+            (state.strikeRange === '3m' ? 'In den letzten 3 Monaten keine Strikes im Verlauf.' : 'Noch keine Strikes im Verlauf.') +
+            '</div></section>';
+    }
+
+    return '<section class="panel">' + entries.map(function (entry) {
+
+        var running = !entry.expiredOn && entry.end >= isoToday();
+
+        return (
+            '<div class="entry clickable" data-card="' + h(entry.item.card.id) + '" role="button" tabindex="0">' +
+                '<span class="entry-name">' + h(entry.item.card.name) +
+                    (entry.item.ctId ? '<span class="entry-id">' + h(entry.item.ctId) + '</span>' : '') + '</span>' +
+                '<span class="entry-what">' +
+                    (entry.start ? h(formatDate(entry.start)) + ' bis ' : 'bis ') + h(formatDate(entry.end)) +
+                    (entry.note ? ', ' + h(entry.note) : '') +
+                '</span>' +
+                '<span class="entry-side">' +
+                    tag(entry.label, running ? 'block' : '') +
+                    (running ? tag('läuft', 'info') : tag(entry.expiredOn ? 'abgelaufen am ' + formatDate(entry.expiredOn) : 'abgelaufen', '')) +
+                '</span>' +
+            '</div>'
+        );
+    }).join('') + '</section>';
+}
+
+
 function renderStrikes() {
 
     var order = { expired: 0, nodate: 1, soon: 2, active: 3 };
@@ -3980,9 +4130,20 @@ function renderStrikes() {
         : '<div class="notice"><p><strong>Kein Strike-Feld gefunden.</strong> Lege unter CT Fields → Felder eine Kategorie vom Typ „Datum“ an, die „Strike“ im Namen trägt. Bis dahin zeigt diese Liste nur die Strike-Labels ohne Enddatum.</p></div>';
 
 
+    var history = allStrikeHistory();
+
+    if (state.strikeTab === 'history') {
+        return (
+            viewHead('Strikes', 'Verlauf aus der Beschreibung der Karten, neueste zuerst.') +
+            strikeSegments(items.length, history.length) +
+            renderStrikeHistory()
+        );
+    }
+
     return (
-        viewHead('Strikes', 'Wer einen Strike hat und bis wann. Abgelaufene zuerst: dort Label und Datum auf der Karte entfernen.') +
+        viewHead('Strikes', 'Wer gerade einen Strike hat und bis wann. Abgelaufene entfernt CT Fields automatisch und trägt sie im Verlauf ein.') +
         fieldHint +
+        strikeSegments(items.length, history.length) +
         '<section class="panel">' +
         (items.length
             ? items.map(strikeEntry).join('')
@@ -5329,6 +5490,18 @@ els.content.addEventListener('click', function (event) {
 
     // ---------- Rang ändern (Personal / Testzeit nicht bestanden) ----------
 
+    if ((el = event.target.closest('[data-strike-tab]'))) {
+        state.strikeTab = el.getAttribute('data-strike-tab');
+        render();
+        return;
+    }
+
+    if ((el = event.target.closest('[data-strike-range]'))) {
+        state.strikeRange = el.getAttribute('data-strike-range');
+        render();
+        return;
+    }
+
     if ((el = event.target.closest('[data-rank-open]'))) {
         openRankAction(el.getAttribute('data-id'), el.getAttribute('data-rank-open'));
         return;
@@ -5599,7 +5772,7 @@ function load() {
 
         t.get('board', 'shared', 'ctSchema', null),
 
-        t.cards('id', 'name', 'idList', 'url', 'shortLink', 'labels', 'checklists', 'badges'),
+        t.cards('id', 'name', 'idList', 'url', 'shortLink', 'labels', 'checklists', 'badges', 'desc'),
 
         t.lists('id', 'name'),
 

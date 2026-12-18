@@ -24,6 +24,11 @@
  * Titel und die Namensliste ("- Name" / "- Vakant") aus dem Feld
  * "Adjutant" aller Mitglieder (jeder Rang zählt).
  *
+ * Strikes: Jeder Strike (Label + Enddatum im Feld "Strike") bekommt einen
+ * Eintrag im Abschnitt "## Strikes" der Beschreibung. Ist das Enddatum
+ * vorbei, werden Label und Datum entfernt und der Eintrag als
+ * "abgelaufen am …" markiert.
+ *
  * Läuft im Hintergrund, solange jemand mit Schreibzugriff
  * (CT Fields → Schreibzugriff erlaubt) das Board offen hat.
  * Geschrieben wird nur, wenn sich die Zahl geändert hat.
@@ -304,6 +309,167 @@
     }
 
 
+    // ------------------------------------------------------
+    // STRIKES: Verlauf in der Beschreibung + automatischer Ablauf
+    // ------------------------------------------------------
+
+    var STRIKE_HEAD = /^\s*#{1,6}\s*\**\s*Strikes\s*\**\s*$/i;
+    var ANY_HEAD = /^\s*#{1,6}\s/;
+    var STRIKE_LINE = /^(\s*[-*+]\s*)(.*?strike)\s*:\s*(.*)$/i;
+    var GERMAN_DATE = /\d{1,2}\.\d{1,2}\.\d{4}/g;
+
+    function germanDate(date) {
+        return pad(date.getDate()) + '.' + pad(date.getMonth() + 1) + '.' + date.getFullYear();
+    }
+
+    function isoToGerman(iso) {
+        var p = String(iso || '').split('-');
+        return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : '';
+    }
+
+    function startOfDay(date) {
+        return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    }
+
+    function parseIso(iso) {
+        var p = String(iso || '').split('-');
+        return p.length === 3 ? new Date(+p[0], +p[1] - 1, +p[2]) : null;
+    }
+
+
+    /*
+     * Fügt einen Verlaufseintrag hinzu / aktualisiert ihn.
+     *   action 'active':  Label läuft bis endGerman
+     *   action 'expired': Label ist abgelaufen (heute)
+     * Format der Zeile:  - 2. Strike: 18.12.2026 bis 20.12.2026
+     *                    - 2. Strike: 18.12.2026 bis 20.12.2026 (abgelaufen am 21.12.2026)
+     */
+    function updateStrikeHistory(desc, label, endGerman, action, todayGerman) {
+
+        var lines = desc.split('\n');
+        var head = -1;
+
+        for (var i = 0; i < lines.length; i++) {
+            if (STRIKE_HEAD.test(lines[i])) {
+                head = i;
+                break;
+            }
+        }
+
+        // offene (nicht abgelaufene) Zeile zu diesem Label suchen
+        var open = -1;
+        var lastItem = -1;
+
+        if (head !== -1) {
+            for (var j = head + 1; j < lines.length && !ANY_HEAD.test(lines[j]); j++) {
+                var m = STRIKE_LINE.exec(lines[j]);
+                if (m) {
+                    lastItem = j;
+                    if (m[2].trim().toLowerCase() === label.trim().toLowerCase() && !/abgelaufen/i.test(m[3])) {
+                        open = j;
+                    }
+                }
+            }
+        }
+
+        if (open !== -1) {
+
+            var match = STRIKE_LINE.exec(lines[open]);
+            var rest = match[3];
+            var dates = rest.match(GERMAN_DATE) || [];
+            var start = dates.length >= 2 ? dates[0] : (dates.length === 1 && !/^\s*bis/i.test(rest) ? dates[0] : '');
+            var extra = rest.replace(/^.*?\d{1,2}\.\d{1,2}\.\d{4}(\s*bis\s*\d{1,2}\.\d{1,2}\.\d{4})?/i, '');
+
+            var core = (start ? start + ' bis ' : 'bis ') + endGerman;
+            var next = match[1] + match[2] + ': ' + core + extra + (action === 'expired' ? ' (abgelaufen am ' + todayGerman + ')' : '');
+
+            if (next === lines[open]) {
+                return desc;
+            }
+
+            lines[open] = next;
+            return lines.join('\n');
+        }
+
+        var line = '- ' + label + ': ' +
+            (action === 'expired' ? 'bis ' + endGerman + ' (abgelaufen am ' + todayGerman + ')' : todayGerman + ' bis ' + endGerman);
+
+        if (head !== -1) {
+            lines.splice(lastItem !== -1 ? lastItem + 1 : head + 1, 0, lastItem !== -1 ? line : '\n' + line);
+            return lines.join('\n').replace(/\n{3,}/g, '\n\n');
+        }
+
+        // Abschnitt neu: vor "## Kontakt", sonst ans Ende
+        var block = '## Strikes\n\n' + line;
+        var contact = -1;
+
+        for (var k = 0; k < lines.length; k++) {
+            if (/^\s*#{1,6}\s*\**\s*Kontakt/i.test(lines[k])) {
+                contact = k;
+                break;
+            }
+        }
+
+        if (contact !== -1) {
+            lines.splice(contact, 0, block, '');
+            return lines.join('\n');
+        }
+
+        return desc.trim() ? desc.replace(/\s+$/, '') + '\n\n' + block : block;
+    }
+
+
+    /*
+     * Was pro Karte zu tun ist.
+     *   strikeFieldId  ID des Datumsfelds "Strike" (oder null)
+     *   isStrikeLabel  function(label) -> bool
+     * Rückgabe: [{ cardId, newDesc (oder null), removeLabels: [ids], clearDate: bool }]
+     */
+    function strikePlan(cards, values, strikeFieldId, isStrikeLabel, now) {
+
+        var today = startOfDay(new Date(now));
+        var todayGerman = germanDate(today);
+        var result = [];
+
+        cards.forEach(function (card) {
+
+            var labels = (card.labels || []).filter(isStrikeLabel);
+            var endIso = strikeFieldId ? (values[card.id] || {})[strikeFieldId] : '';
+            var end = parseIso(endIso);
+
+            if (!labels.length || !end) {
+                // ohne Label oder ohne Datum: nichts automatisch (Overview zeigt den Hinweis)
+                if (!labels.length && end && end < today) {
+                    // Datum abgelaufen, Label schon weg: Datum aufräumen
+                    result.push({ cardId: card.id, newDesc: null, removeLabels: [], clearDate: true });
+                }
+                return;
+            }
+
+            var expired = end < today;
+            var desc = card.desc || '';
+            var next = desc;
+
+            labels.forEach(function (label) {
+                next = updateStrikeHistory(next, label.name || 'Strike', isoToGerman(endIso), expired ? 'expired' : 'active', todayGerman);
+            });
+
+            if (next === desc && !expired) {
+                return;
+            }
+
+            result.push({
+                cardId: card.id,
+                newDesc: next !== desc ? next : null,
+                removeLabels: expired ? labels.map(function (label) { return label.id; }) : [],
+                clearDate: expired
+            });
+        });
+
+        return result;
+    }
+
+
     /*
      * Reine Rechnung, ohne Trello-Zugriff (testbar).
      *
@@ -547,6 +713,22 @@
     }
 
 
+    function removeLabel(token, cardId, labelId) {
+
+        var url =
+            'https://api.trello.com/1/cards/' + encodeURIComponent(cardId) +
+            '/idLabels/' + encodeURIComponent(labelId) +
+            '?key=' + encodeURIComponent(window.CT_TRELLO_APP_KEY) +
+            '&token=' + encodeURIComponent(token);
+
+        return fetch(url, { method: 'DELETE' }).then(function (response) {
+            if (!response.ok && response.status !== 404) {
+                throw new Error('Trello-API antwortet mit HTTP ' + response.status);
+            }
+        });
+    }
+
+
     function updateCard(token, cardId, params) {
 
         var query = Object.keys(params).map(function (key) {
@@ -587,13 +769,14 @@
 
         running = true;
 
-        var cards, lists, schema;
+        var cards, lists, schema, promoRaw;
 
         return Promise.all([
             ctRestGetTokenInfo(t),
-            t.cards('id', 'name', 'idList', 'desc'),
+            t.cards('id', 'name', 'idList', 'desc', 'labels'),
             t.lists('id', 'name'),
-            t.get('board', 'shared', 'ctSchema', null)
+            t.get('board', 'shared', 'ctSchema', null),
+            t.get('board', 'shared', 'ctPromo', null)
         ])
 
         .then(function (data) {
@@ -607,6 +790,7 @@
             cards = data[1] || [];
             lists = data[2] || [];
             schema = ctDecodeSchema(data[3]);
+            promoRaw = data[4];
 
             var infoList = lists.find(function (list) {
                 return normalize(list.name) === INFO_LIST;
@@ -637,10 +821,65 @@
                     return (item.newName !== item.name || item.newDesc !== item.desc) && lastWritten[item.cardId] !== key;
                 });
 
+                // Strikes: Verlauf + Ablauf
+                var strikeField = ((schema && schema.fields) || []).find(function (field) {
+                    return field.type === 'date' && /strike/i.test(String(field.label || ''));
+                });
+                var strikeIds = promoRaw && Array.isArray(promoRaw.l) ? promoRaw.l : [];
+                var strikes = strikePlan(members, values, strikeField ? strikeField.id : null, function (label) {
+                    return strikeIds.indexOf(label.id) !== -1 || /strike/i.test(String(label.name || ''));
+                }, Date.now());
+
+                // Beschreibungen mit Strike-Verlauf weiterreichen, damit
+                // "Aufgenommen am" darauf aufbaut und nichts überschreibt
+                strikes.forEach(function (item) {
+                    if (item.newDesc !== null) {
+                        var card = members.find(function (c) { return c.id === item.cardId; });
+                        if (card) card.desc = item.newDesc;
+                    }
+                    if (item.clearDate && strikeField && values[item.cardId]) {
+                        values[item.cardId][strikeField.id] = '';
+                    }
+                });
+
                 // Neue Karten: Aufgenommen am + Letzte Beförderung
                 var fresh = newcomerPlan(members, values, Date.now());
 
-                return fresh.reduce(function (chain, item) {
+                return strikes.reduce(function (chain, item) {
+                    return chain.then(function () {
+
+                        var key = 'strike:' + item.cardId;
+                        var sig = JSON.stringify(item);
+
+                        if (lastWritten[key] === sig) {
+                            return null;
+                        }
+
+                        var steps = [];
+
+                        if (item.newDesc !== null) {
+                            steps.push(updateCard(info.token, item.cardId, { desc: item.newDesc }));
+                        }
+
+                        item.removeLabels.forEach(function (labelId) {
+                            steps.push(removeLabel(info.token, item.cardId, labelId));
+                        });
+
+                        if (item.clearDate && strikeField) {
+                            var next = {};
+                            Object.keys(values[item.cardId] || {}).forEach(function (k) { next[k] = values[item.cardId][k]; });
+                            next[strikeField.id] = '';
+                            steps.push(t.set(item.cardId, 'shared', 'characterData', { v: 2, values: next }));
+                        }
+
+                        return Promise.all(steps).then(function () {
+                            lastWritten[key] = sig;
+                        });
+                    });
+                }, Promise.resolve())
+
+                .then(function () {
+                    return fresh.reduce(function (chain, item) {
                     return chain.then(function () {
 
                         var steps = [];
@@ -662,7 +901,8 @@
 
                         return Promise.all(steps);
                     });
-                }, Promise.resolve())
+                }, Promise.resolve());
+                })
 
                 .then(function () {
                     return changes.reduce(function (chain, item) {
@@ -737,6 +977,8 @@
 
     window.ctHeadcountPlan = plan;
     window.ctNewcomerPlan = newcomerPlan;
+    window.ctStrikePlan = strikePlan;
+    window.ctStrikeHistory = updateStrikeHistory;
     window.ctHeadcountRun = run;
     window.ctHeadcountSchedule = schedule;
 
