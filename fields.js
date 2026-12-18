@@ -3,6 +3,10 @@
 (() => {
     const t = window.TrelloPowerUp.iframe();
     CTUI.init(t);
+    // Auf der Kartenrückseite zählt das umgebende Trello-Design, auch wenn
+    // für die separate Übersicht ein anderes Farbschema ausgewählt wurde.
+    const hostTheme = t.getContext()?.theme;
+    if (hostTheme === 'light' || hostTheme === 'dark') document.documentElement.dataset.theme = hostTheme;
     const manual = !!window.CT_MANUAL_SAVE;
     const byId = id => document.getElementById(id);
     const form = byId('ctFields'), grid = byId('fieldsGrid'), retry = byId('retry');
@@ -21,9 +25,18 @@
         node.textContent = issues.map(issue => issue.text).join(' ');
         resize();
     }
+    const knownColors = new Set(CT_COLOR_OPTIONS.map(entry => entry.value));
+    function fillClass(color) {
+        return 'ct-fill-' + (knownColors.has(color) ? color : 'light-gray');
+    }
     function paint(field, control) {
-        control.style.setProperty('--field-color', control.value ?
-            CTRules.color(ctGetValueColor(field,control.value)) : 'var(--line)');
+        control.className = fillClass(control.value && ctGetValueColor(field,control.value));
+        if (field.type === 'select') control.title = ctGetDisplayValue(field,control.value) || 'Keine Auswahl';
+    }
+    function addOption(control, label, value, color) {
+        const entry = new Option(label, value);
+        entry.className = fillClass(color);
+        control.add(entry);
     }
 
     async function flush() {
@@ -111,9 +124,9 @@
         control.dataset.field = field.id;
         const value = ctNormalizeValue(field,current[field.id]);
         if (choice) {
-            control.add(new Option('Keine Auswahl',''));
-            for (const option of field.options || []) control.add(new Option(option.label,option.id));
-            if (value && !ctFindOption(field,value)) control.add(new Option(value+' (Altwert)',value));
+            addOption(control,'Keine Auswahl','');
+            for (const option of field.options || []) addOption(control,option.label,option.id,option.color);
+            if (value && !ctFindOption(field,value)) addOption(control,value+' (Altwert)',value);
         } else {
             control.type = field.type === 'date' ? 'date' : 'text';
             control.placeholder = field.id === 'ctId' ? 'z. B. 62-7597' : 'Eintragen';

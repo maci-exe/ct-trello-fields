@@ -1,15 +1,176 @@
-*{box-sizing:border-box}
-body.fields{margin:0;padding:0 2px;background:transparent;color:var(--text);font:13px/1.45 var(--font-body)}
-#ctFields{padding:3px 1px 5px}
-#fieldsGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr));gap:10px 12px}
-.field{min-width:0}
-.field label{display:block;color:var(--muted);font-weight:600;font-size:12px;margin:0 0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.field input,.field select{font:inherit;min-width:0;width:100%;height:36px;border:1px solid var(--line);border-left:3px solid var(--field-color);border-radius:6px;color:var(--text);background:var(--surface);padding:0 7px;text-overflow:ellipsis}
-.field :disabled{opacity:.72}
-#status{font-size:12px;margin-top:8px;color:var(--muted)}
-#status.ok{color:var(--ready)}
-#slotWarning,#plausibilityWarning{color:var(--wait);background:var(--wait-bg);padding:8px 10px;margin-top:8px;border-radius:6px}
-#status.error{color:var(--block)}
-.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
-.fields button{border:1px solid var(--line);border-radius:6px;padding:7px 12px;font:inherit;background:var(--raised);color:var(--text)}
-@media(max-width:350px){#fieldsGrid{grid-template-columns:1fr}}
+/* CT Fields – kompakte Kartenansicht. Die Farben gelten auch für die Optionen. */
+body.fields {
+    margin: 0;
+    padding: 0 2px;
+    background: transparent;
+    color: var(--text);
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --ct-label: #b6beca;
+    --ct-panel: #282c31;
+    --ct-outline: #85b8ff;
+}
+[data-theme="light"] body.fields {
+    --ct-label: #44546f;
+    --ct-panel: #fff;
+    --ct-outline: #0c66e4;
+}
+#ctFields { margin: 0; padding: 3px 1px; }
+#fieldsGrid {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 7px 8px;
+}
+.field { min-width: 0; }
+.field label {
+    display: block;
+    margin: 0 0 3px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+    color: var(--ct-label);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Originalpalette. Türkis etwas dunkler für lesbare weiße Schrift. */
+.ct-fill-light-gray { --fill: #555960; }
+.ct-fill-red        { --fill: #8f2924; }
+.ct-fill-blue       { --fill: #1f4f91; }
+.ct-fill-green      { --fill: #236c4b; }
+.ct-fill-purple     { --fill: #65479a; }
+.ct-fill-orange     { --fill: #a95412; }
+.ct-fill-yellow     { --fill: #856400; }
+.ct-fill-sky        { --fill: #1d7286; }
+.ct-fill-lime       { --fill: #596b2c; }
+
+.field input, .field select, .field option {
+    color: #fff;
+    background-color: var(--fill, #555960);
+    color-scheme: dark;
+    font: 500 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.field input, .field select {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 33px;
+    margin: 0;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 4px;
+    text-overflow: ellipsis;
+}
+.field input::placeholder { color: #e2e5e9; opacity: 1; }
+.field input::-webkit-date-and-time-value { text-align: left; }
+.field input::-webkit-calendar-picker-indicator { cursor: pointer; }
+.field select { cursor: pointer; }
+.field :is(select,input):hover:enabled { box-shadow: inset 0 0 0 1px #ffffff66; }
+.field :is(select,input):focus-visible {
+    outline: 2px solid var(--ct-outline);
+    outline-offset: 1px;
+}
+.field :is(input,select):disabled {
+    cursor: default;
+    opacity: .85;
+    -webkit-text-fill-color: currentColor;
+}
+
+/* Native Auswahl bleibt als Fallback erhalten. Bei Mausbedienung kann der
+   Browser die Liste einschließlich Häkchen direkt im Karten-Iframe zeichnen. */
+@supports (appearance: base-select) and selector(select::picker(select)) and (top: anchor(bottom)) {
+    @media (pointer: fine) and (min-height: 145px) {
+        .field select, .field select::picker(select) { appearance: base-select; }
+        .field select {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            white-space: nowrap;
+            overflow: hidden;
+        }
+        .field select::picker-icon {
+            content: "";
+            flex: 0 0 6px;
+            height: 6px;
+            margin: -3px 4px 0 2px;
+            border: solid currentColor;
+            border-width: 0 1.6px 1.6px 0;
+            transform: rotate(45deg);
+        }
+        .field select::picker(select) {
+            --menu-width: min(226px, 100vw - 8px);
+            --menu-height: min(268px, 100dvh - 8px);
+            position: fixed;
+            position-area: none;
+            position-try-fallbacks: none;
+            inset: auto;
+            top: clamp(4px, anchor(bottom), calc(100dvh - var(--menu-height) - 4px));
+            left: clamp(4px, anchor(left), calc(100vw - var(--menu-width) - 4px));
+            box-sizing: border-box;
+            width: var(--menu-width);
+            min-width: 0;
+            max-height: var(--menu-height);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            padding: 4px;
+            margin: 0;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: var(--ct-panel);
+            box-shadow: 0 5px 16px #091e4240;
+        }
+        .field option {
+            display: flex;
+            gap: 7px;
+            align-items: center;
+            min-height: 29px;
+            padding: 5px 9px;
+            cursor: pointer;
+            border-radius: 4px;
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+        .field option + option { margin-top: 2px; }
+        .field option::checkmark { order: 1; margin-left: auto; }
+        .field option:checked { font-weight: 700; box-shadow: inset 0 0 0 1px #ffffff80; }
+        .field option:is(:hover,:focus-visible) { outline: 2px solid #fff; outline-offset: -2px; }
+    }
+}
+
+#status {
+    min-height: 14px;
+    margin-top: 5px;
+    font-size: 11px;
+    line-height: 14px;
+    color: var(--ct-label);
+}
+#status.ok { color: var(--ready); }
+#status.error { font-size: 12px; color: var(--block); }
+#slotWarning, #plausibilityWarning {
+    margin-top: 7px;
+    border-radius: 4px;
+    padding: 6px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--wait);
+    background-color: var(--wait-bg);
+}
+#slotWarning { color: var(--block); background-color: var(--block-bg); }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.fields button {
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 7px 12px;
+    font: inherit;
+    background: var(--raised);
+    color: var(--text);
+}
+.fields #submit { background: #0c66e4; color: white; }
+@media (max-width: 485px) { #fieldsGrid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 328px) { #fieldsGrid { grid-template-columns: minmax(0,1fr); } }
+@media (forced-colors: active) {
+    .field input, .field select, .field option { border: 1px solid ButtonText; }
+}
