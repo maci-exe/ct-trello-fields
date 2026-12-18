@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>CT Fields</title>
+</head>
+<body>
+<script>
+/* Lädt alles mit Cache-Busting in fester Reihenfolge (async=false). */
+(function (files) {
+    var v = Date.now();
+    var demo = /[?&]ctdemo/.test(location.search);
+    [demo ? 'dev/mock-trello.js' : 'https://p.trellocdn.com/power-up.min.js'].concat(files).forEach(function (src) {
+        var script = document.createElement('script');
+        script.src = /^https:/.test(src) ? src : src + '?v=' + v;
+        script.async = false;
+        document.head.appendChild(script);
+    });
+})(['config.js', 'js/core.js', 'js/rest.js', 'js/text.js', 'js/sync.js', 'js/powerup.js']);
+</script>
+</body>
+</html>

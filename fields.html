@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="de" class="ct-loading">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>CT Fields</title>
+    <style>
+        body { background: transparent; padding: 2px 2px 4px; }
+        #ctFields { width: 100%; }
+        .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 8px; }
+        @media (max-width: 420px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        .f { min-width: 0; }
+        .f label { display: block; margin: 0 0 3px 1px; overflow: hidden; color: var(--muted); font-size: 11.5px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+        .fc {
+            width: 100%; height: 34px; margin: 0; padding: 5px 9px;
+            border: 1px dashed var(--border-strong); border-radius: 7px;
+            background: var(--surface-2); color: var(--faint);
+            font-size: 13.5px; font-weight: 600;
+            transition: background .15s, box-shadow .15s, border-color .15s;
+        }
+        select.fc { appearance: none; padding-right: 26px; cursor: pointer; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b94a4' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 9px center; }
+        .fc.set { border: 1px solid transparent; background-color: var(--c); color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,.18); }
+        select.fc.set { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); }
+        .fc.set::placeholder { color: rgba(255,255,255,.7); }
+        .fc.set::-webkit-calendar-picker-indicator { filter: invert(1); opacity: .85; }
+        .fc:hover:not(:disabled) { border-color: var(--faint); }
+        .fc:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 40%, transparent); }
+        .fc:disabled { cursor: default; opacity: .9; }
+        .fc option { background: var(--surface); color: var(--text); text-shadow: none; }
+        .f.saving .fc { box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 35%, transparent); }
+        .f.saved .fc { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ready) 55%, transparent); }
+        .status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 9px; }
+        .status-row .tag { white-space: normal; }
+        .foot { display: flex; align-items: center; gap: 6px; margin-top: 7px; color: var(--faint); font-size: 11.5px; }
+        .foot .icon { width: 13px; height: 13px; }
+        .foot.ok { color: var(--ready-ink); } .foot.err { color: var(--block-ink); }
+        .slot { margin-top: 8px; }
+        .loading-grid .sk { height: 50px; }
+    </style>
+</head>
+<body>
+<div id="ctFields">
+    <div class="grid loading-grid" id="grid">
+        <div class="sk skeleton"></div><div class="sk skeleton"></div><div class="sk skeleton"></div>
+    </div>
+    <div class="notice warn slot" id="slot" hidden></div>
+    <div class="status-row" id="statusRow"></div>
+    <div class="foot" id="foot" aria-live="polite"></div>
+</div>
+<script>
+(function (files) {
+    var v = Date.now(), d = document, demo = /[?&]ctdemo/.test(location.search);
+    d.documentElement.setAttribute('data-theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    var css = d.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = 'assets/ct.css?v=' + v;
+    css.onload = css.onerror = function () { d.documentElement.classList.remove('ct-loading'); };
+    setTimeout(css.onload, 2500);
+    d.head.appendChild(css);
+    [demo ? 'dev/mock-trello.js' : 'https://p.trellocdn.com/power-up.min.js'].concat(files).forEach(function (src) {
+        var s = d.createElement('script');
+        s.src = /^https:/.test(src) ? src : src + '?v=' + v;
+        s.async = false;
+        d.head.appendChild(s);
+    });
+})(['config.js', 'js/core.js', 'js/rest.js', 'js/text.js', 'js/sync.js', 'js/analysis.js', 'js/ui.js', 'js/fields.js']);
+</script>
+</body>
+</html>
