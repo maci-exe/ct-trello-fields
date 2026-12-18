@@ -115,6 +115,17 @@
             color: #f5cd47;
         }
 
+        #slotWarning {
+            display: none;
+            margin-top: 6px;
+            padding: 6px 8px;
+            border-radius: 6px;
+            background: rgba(248, 113, 104, .15);
+            color: #f87168;
+            font-size: 12px;
+            font-weight: 700;
+        }
+
         #status {
             min-height: 12px;
             margin-top: 3px;
@@ -129,6 +140,8 @@
 <div id="ctFields">
 
     <div id="fieldsGrid"></div>
+
+    <div id="slotWarning"></div>
 
     <div id="plausibilityWarning">
         ⚠ Plausibilitätsfehler
@@ -177,8 +190,26 @@
                 version;
 
 
+            // headcount.js zuerst: Prüfung der Adjutanten-Plätze
+            var headcountScript =
+                document.createElement(
+                    'script'
+                );
+
+            headcountScript.src =
+                './headcount.js?v=' +
+                version;
+
+            headcountScript.onload =
+                headcountScript.onerror =
+                    function () {
+                        document.body.appendChild(
+                            fieldsScript
+                        );
+                    };
+
             document.body.appendChild(
-                fieldsScript
+                headcountScript
             );
 
         };

@@ -3334,7 +3334,7 @@ function renderStart() {
         '</div></section>';
 
 
-    var titled = (state.headcount || []).filter(function (entry) { return entry.kind !== 'members'; });
+    var titled = (state.headcount || []).filter(function (entry) { return entry.group === 'unit'; });
 
     var units = titled.length
         ? titled.map(function (entry) {
@@ -4903,6 +4903,168 @@ function changeRank(item, toId, opts) {
 
 
 // Befördern aus „Beförderungen → Möglich“
+// ======================================================
+// WARNUNG VOR DEM BEFÖRDERN / DEGRADIEREN
+// ======================================================
+
+/*
+ * Alles, was gegen die Rangänderung spricht. Leer = direkt ausführen,
+ * sonst erscheint mittig die Abfrage "Trotzdem?".
+ */
+/*
+ * Adjutanten-Karte mit mehr Namen als Plätzen (z. B. 41st 4/3):
+ * jede Person dieser Gruppe bekommt einen Datenfehler.
+ */
+function markOverfull(items, headcount) {
+
+    var adjField = state.schema ? getField(state.schema, 'adjutant') : null;
+
+    (headcount || []).forEach(function (entry) {
+
+        if (entry.group !== 'adjutant' || !entry.max || entry.count <= entry.max) {
+            return;
+        }
+
+        var optionId = entry.kind.replace(/^adjutant:/, '');
+
+        items.forEach(function (item) {
+
+            var raw = item.values.adjutant;
+            var value = raw && adjField && typeof ctNormalizeValue === 'function' ? ctNormalizeValue(adjField, raw) : raw;
+
+            if (value === optionId) {
+                item.problems.push({
+                    kind: 'adjutant-full',
+                    severity: 'error',
+                    text: 'Adjutant ' + entry.label + ' überbelegt (' + entry.count + '/' + entry.max + ')'
+                });
+            }
+        });
+    });
+}
+
+
+function rankWarnings(item, toId, mode) {
+
+    var up = mode === 'up';
+    var warnings = [];
+    var target = rungFor(toId);
+    var promotion = item.promotion;
+
+    if (target && target.limit != null && target.count >= target.limit) {
+        warnings.push('Rang voll: ' + target.label + ' ist schon ' + target.count + '/' + target.limit + ' belegt.');
+    }
+
+    if (up && promotion) {
+
+        (promotion.reasons || []).forEach(function (reason) {
+
+            if (reason.type === 'full') {
+                return;
+            }
+
+            var text =
+                reason.type === 'strike' ? 'Strike auf der Karte: ' + reason.text :
+                reason.type === 'wait' ? 'Wartezeit nicht um: ' + reason.text :
+                reason.type === 'test' ? 'Testzeit läuft noch (' + reason.text + ')' :
+                reason.type === 'training' && (promotion.missingTrainings || []).length ? '' :
+                reason.text;
+
+            if (text) {
+                warnings.push(text + '.');
+            }
+        });
+
+        (promotion.missingTrainings || []).forEach(function (name) {
+            warnings.push('Fortbildung „' + name + '“ nicht absolviert.');
+        });
+
+        if (promotion.toId && toId !== promotion.toId && rankIndexOf(toId) > rankIndexOf(promotion.toId)) {
+            warnings.push('Überspringt Ränge: Die Kriterien wurden nur für ' + rankLabel(promotion.toId) + ' geprüft.');
+        }
+    }
+
+    dataProblems(item).forEach(function (problem) {
+        warnings.push('Datenfehler: ' + problem.text + '.');
+    });
+
+    return warnings.filter(function (text, index, all) {
+        return all.indexOf(text) === index;
+    });
+}
+
+
+function confirmRankChange(item, toId, mode) {
+
+    var warnings = rankWarnings(item, toId, mode);
+
+    if (!warnings.length) {
+        return Promise.resolve(true);
+    }
+
+    var verb = mode === 'up' ? 'befördern' : 'degradieren';
+
+    return askWarnings(
+        item.card.name + ' zum ' + rankLabel(toId) + ' ' + verb + '?',
+        warnings,
+        'Ja, trotzdem ' + verb,
+        mode === 'up' ? 'primary' : 'danger'
+    );
+}
+
+
+function askWarnings(title, warnings, yesLabel, kind) {
+
+    return new Promise(function (resolve) {
+
+        var previous = document.activeElement;
+        var overlay = document.createElement('div');
+
+        overlay.className = 'confirm-overlay';
+        overlay.innerHTML =
+            '<div class="confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">' +
+                '<p class="confirm-kicker">Achtung!</p>' +
+                '<h3 id="confirmTitle">' + h(title) + '</h3>' +
+                '<ul class="confirm-list">' +
+                    warnings.map(function (text) { return '<li>' + h(text) + '</li>'; }).join('') +
+                '</ul>' +
+                '<div class="confirm-buttons">' +
+                    '<button type="button" class="btn" data-confirm-no>Nein, abbrechen</button>' +
+                    '<button type="button" class="btn ' + kind + '" data-confirm-yes>' + h(yesLabel) + '</button>' +
+                '</div>' +
+            '</div>';
+
+        function close(answer) {
+            document.removeEventListener('keydown', onKey, true);
+            overlay.remove();
+            if (previous && previous.focus) previous.focus();
+            resolve(answer);
+        }
+
+        function onKey(event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                close(false);
+            }
+        }
+
+        overlay.addEventListener('click', function (event) {
+            if (event.target === overlay || event.target.closest('[data-confirm-no]')) {
+                close(false);
+            } else if (event.target.closest('[data-confirm-yes]')) {
+                close(true);
+            }
+        });
+
+        document.addEventListener('keydown', onKey, true);
+        document.body.appendChild(overlay);
+
+        // Sicherer Standard: "Nein" hat den Fokus
+        overlay.querySelector('[data-confirm-no]').focus();
+    });
+}
+
+
 function promote(item) {
 
     return changeRank(item, item.promotion.toId, {
@@ -5156,7 +5318,11 @@ els.content.addEventListener('click', function (event) {
 
     if (event.target.closest('[data-confirm-promote]')) {
         var item = findItem(state.action.cardId);
-        if (item) runAction(promote(item));
+        if (item) {
+            confirmRankChange(item, item.promotion.toId, 'up').then(function (ok) {
+                if (ok) runAction(promote(item));
+            });
+        }
         return;
     }
 
@@ -5176,11 +5342,15 @@ els.content.addEventListener('click', function (event) {
     if (event.target.closest('[data-confirm-rank]')) {
         var rankItem = findItem(state.action.cardId);
         if (rankItem) {
-            runAction(changeRank(rankItem, state.action.toId, {
-                kind: RANK_MODES[state.action.mode].kind,
-                test: state.action.mode === 'up' && state.action.test,
-                testUntil: state.action.testUntil
-            }));
+            var rankAction = state.action;
+            confirmRankChange(rankItem, rankAction.toId, rankAction.mode).then(function (ok) {
+                if (!ok || state.action !== rankAction) return;
+                runAction(changeRank(rankItem, rankAction.toId, {
+                    kind: RANK_MODES[rankAction.mode].kind,
+                    test: rankAction.mode === 'up' && rankAction.test,
+                    testUntil: rankAction.testUntil
+                }));
+            });
         }
         return;
     }
@@ -5473,6 +5643,8 @@ function load() {
         state.headcount = typeof window.ctHeadcountPlan === 'function'
             ? window.ctHeadcountPlan(cards, lists, valuesById, state.schema)
             : [];
+
+        markOverfull(result.items, state.headcount);
 
         result.items.forEach(function (item) {
             item.strike = strikeInfo(item);

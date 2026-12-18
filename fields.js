@@ -692,6 +692,78 @@ function createSelect(
         'change',
         function () {
 
+            var previous =
+                storedValues[field.id] || '';
+
+            var next =
+                select.value;
+
+
+            // Adjutant: erst prüfen, ob noch ein Platz frei ist
+            if (
+                field.id === 'adjutant' &&
+                next &&
+                next !== previous &&
+                typeof window.ctHeadcountPlan === 'function'
+            ) {
+
+                select.disabled = true;
+                hideSlotWarning();
+                setStatus('Prüfe freie Adjutanten-Plätze...');
+
+                checkAdjutantSlot(next).then(
+                    function (full) {
+
+                        select.disabled = false;
+
+                        if (full) {
+
+                            select.value = previous;
+
+                            setControlColor(
+                                select,
+                                previous ? ctGetValueColor(field, previous) : 'light-gray'
+                            );
+
+                            showSlotWarning(
+                                '⚠ ' + full.label + ' ist schon voll (' + (full.count - 1) + '/' + full.max + '). ' +
+                                'Nicht gespeichert.'
+                            );
+
+                            setStatus('Nicht gespeichert', 4000);
+                            return;
+                        }
+
+                        applySelect(field, select);
+                    }
+                ).catch(
+                    function (error) {
+                        // Prüfung fehlgeschlagen: nicht blockieren
+                        console.warn('CT Fields Adjutanten-Prüfung:', error);
+                        select.disabled = false;
+                        applySelect(field, select);
+                    }
+                );
+
+                return;
+            }
+
+
+            applySelect(field, select);
+        }
+    );
+
+
+    return select;
+}
+
+
+function applySelect(field, select) {
+
+    hideSlotWarning();
+
+    (function () {
+
             storedValues[
                 field.id
             ] =
@@ -719,11 +791,77 @@ function createSelect(
 
             saveData();
 
-        }
-    );
+    })();
+}
 
 
-    return select;
+// ======================================================
+// ADJUTANTEN-PLÄTZE
+// ======================================================
+
+/*
+ * Rechnet mit derselben Logik wie die Karten in "Adjutanten"
+ * (headcount.js), ob die gewählte Gruppe danach überbelegt wäre.
+ * Rückgabe: Eintrag { label, count, max } wenn voll, sonst null.
+ */
+function checkAdjutantSlot(optionId) {
+
+    return Promise.all([
+        t.cards('id', 'name', 'idList'),
+        t.lists('id', 'name'),
+        t.card('id')
+    ]).then(function (data) {
+
+        var cards = data[0] || [];
+        var lists = data[1] || [];
+        var me = data[2] || {};
+
+        return Promise.all(cards.map(function (card) {
+            return t.get(card.id, 'shared', 'characterData', {}).then(function (stored) {
+                return [card.id, extractValues(stored)];
+            });
+        })).then(function (pairs) {
+
+            var values = {};
+
+            pairs.forEach(function (pair) {
+                values[pair[0]] = pair[1] || {};
+            });
+
+            var mine = {};
+            Object.keys(values[me.id] || {}).forEach(function (key) { mine[key] = values[me.id][key]; });
+            Object.keys(storedValues).forEach(function (key) { mine[key] = storedValues[key]; });
+            mine.adjutant = optionId;
+            values[me.id] = mine;
+
+            var entry = window.ctHeadcountPlan(cards, lists, values, schema).find(function (item) {
+                return item.kind === 'adjutant:' + optionId;
+            });
+
+            return entry && entry.max && entry.count > entry.max ? entry : null;
+        });
+    });
+}
+
+
+function showSlotWarning(text) {
+
+    var box = document.getElementById('slotWarning');
+
+    if (box) {
+        box.textContent = text;
+        box.style.display = 'block';
+    }
+}
+
+
+function hideSlotWarning() {
+
+    var box = document.getElementById('slotWarning');
+
+    if (box) {
+        box.style.display = 'none';
+    }
 }
 
 

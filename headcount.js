@@ -20,6 +20,10 @@
  * Untereinheiten-Karten bekommen zusätzlich die Besetzungsliste
  * in der Beschreibung (Leitung, Stellv. Leitung, Mitglieder, Vakant).
  *
+ * Spalte "Adjutanten": Karten wie "RMC [1/3]" bekommen die Zahl im
+ * Titel und die Namensliste ("- Name" / "- Vakant") aus dem Feld
+ * "Adjutant" aller Mitglieder (jeder Rang zählt).
+ *
  * Läuft im Hintergrund, solange jemand mit Schreibzugriff
  * (CT Fields → Schreibzugriff erlaubt) das Board offen hat.
  * Geschrieben wird nur, wenn sich die Zahl geändert hat.
@@ -41,6 +45,11 @@
         'major',
         'commander'
     ];
+
+    // Adjutanten-Karten: "RMC [1/3]" in der Spalte "Adjutanten"
+    var ADJ_LIST = 'adjutanten';
+    var ADJ_TITLE = /^(.+?)(\s*\[\s*)(\d+)(\s*\/\s*(\d+)\s*\]\s*)$/;
+    var LIST_LINE = /^\s*[-*+]\s+/;
 
     // Neue Karten (z. B. aus der Vorlage) werden auch hier erkannt
     var NEWCOMER_LISTS = ['interessenten', 'interesenten'];
@@ -328,6 +337,13 @@
         var unitCounts = {};
         var unitPeople = {};   // optionId -> [{ name, rank }]
 
+        var adjField = ((schema && schema.fields) || []).find(function (field) {
+            return field.id === 'adjutant';
+        }) || null;
+
+        var adjOptions = adjField ? (adjField.options || []) : [];
+        var adjPeople = {};    // optionId -> [{ name, rank }]
+
         cards.forEach(function (card) {
 
             var list = listName[card.idList];
@@ -346,6 +362,19 @@
                 memberCount++;
             }
 
+
+            // Adjutant: zählt bei jedem Rang
+            var rawAdj = adjField ? (values[card.id] || {}).adjutant : '';
+            var adjId = rawAdj && typeof ctNormalizeValue === 'function'
+                ? ctNormalizeValue(adjField, rawAdj)
+                : rawAdj;
+
+            if (adjId) {
+                (adjPeople[adjId] = adjPeople[adjId] || []).push({
+                    name: shortName(card.name),
+                    rank: MEMBER_LISTS.indexOf(list)
+                });
+            }
 
             if (NO_UNIT_SLOT.indexOf(list) !== -1 || !unitField) {
                 return;
@@ -419,6 +448,7 @@
                 cardId: card.id,
                 label: match[4].trim(),
                 max: max,
+                group: kind === 'members' ? 'members' : 'unit',
                 color: kind !== 'members' && group && group[0] ? group[0].color : null,
                 desc: card.desc,
                 newDesc: newDesc,
@@ -431,7 +461,89 @@
             });
         });
 
+        // ---------- Adjutanten ----------
+
+        cards.forEach(function (card) {
+
+            if (listName[card.idList] !== ADJ_LIST || !adjField) {
+                return;
+            }
+
+            var match = ADJ_TITLE.exec(card.name || '');
+
+            if (!match) {
+                return;
+            }
+
+            var label = normalize(match[1]);
+
+            var option = adjOptions.find(function (item) {
+                return normalize(item.label) === label || normalize(item.id) === label;
+            });
+
+            if (!option) {
+                return;
+            }
+
+            var people = (adjPeople[option.id] || []).slice().sort(function (a, b) {
+                return b.rank - a.rank || a.name.localeCompare(b.name, 'de');
+            });
+
+            var max = parseInt(match[5], 10) || 0;
+            var lines = people.map(function (person) { return '- ' + person.name; });
+
+            while (lines.length < max) {
+                lines.push('- Vakant');
+            }
+
+            result.push({
+                cardId: card.id,
+                group: 'adjutant',
+                label: match[1].trim(),
+                max: max,
+                color: option.color || null,
+                desc: card.desc,
+                newDesc: updateList(card.desc || '', lines),
+                name: card.name,
+                newName: match[1] + match[2] + people.length + match[4],
+                count: people.length,
+                kind: 'adjutant:' + option.id
+            });
+        });
+
         return result;
+    }
+
+
+    /*
+     * Ersetzt die erste Aufzählung ("- …"-Zeilen) der Beschreibung.
+     * Text davor und danach bleibt. Ohne Aufzählung: Liste anhängen.
+     */
+
+    function updateList(desc, lines) {
+
+        var all = desc.split('\n');
+        var first = -1;
+        var last = -1;
+
+        for (var i = 0; i < all.length; i++) {
+            if (LIST_LINE.test(all[i])) {
+                if (first === -1) {
+                    first = i;
+                }
+                last = i;
+            } else if (first !== -1 && all[i].trim() !== '') {
+                break;
+            }
+        }
+
+        var block = lines.join('\n');
+
+        if (first === -1) {
+            return desc.trim() ? desc.replace(/\s+$/, '') + '\n\n' + block : block;
+        }
+
+        return all.slice(0, first).concat([block], all.slice(last + 1)).join('\n');
     }
 
 

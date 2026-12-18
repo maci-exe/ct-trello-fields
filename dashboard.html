@@ -878,6 +878,55 @@ tr.action-row .action { margin-top: 0; }
     * { transition: none !important; animation: none !important; }
 }
 
+
+/* ---------- Abfrage "Trotzdem?" ---------- */
+
+.confirm-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: rgba(9, 14, 22, .55);
+}
+
+.confirm-box {
+    width: min(480px, 100%);
+    padding: 22px 24px 20px;
+    border-radius: 12px;
+    border-top: 4px solid var(--wait);
+    background: var(--surface);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .35);
+}
+
+.confirm-kicker {
+    margin: 0 0 4px;
+    color: var(--wait);
+    font-weight: 700;
+    font-size: 13px;
+}
+
+.confirm-box h3 { margin: 0 0 14px; font-size: 17px; line-height: 1.35; }
+
+.confirm-list {
+    margin: 0 0 20px;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 8px;
+}
+
+.confirm-list li {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--wait-bg);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+.confirm-buttons { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 </style>
 </head>
 
