@@ -461,6 +461,104 @@
 
 
     /*
+     * Checklisten der Untereinheiten
+     *
+     * Vorlagen liegen als Checklisten auf der Karte "Checklisten Untereinheit".
+     * Die Checkliste passt zur Untereinheit über den vollen Namen, die
+     * Options-ID oder das Kürzel (wie bei den Kartentiteln): "Rancor Battalion"
+     * gilt auch für "RB Leitung", "Munilinst 10" für "M10".
+     * Diese Checklisten zählen nicht für Beförderungen.
+     */
+
+    var MASTER_NAME = 'checklisten untereinheit';
+
+    function findMaster(cards) {
+        return (cards || []).find(function (card) {
+            return normalize(card.name) === MASTER_NAME;
+        }) || null;
+    }
+
+    function sameChecklist(a, b) {
+        return normalize(a) === normalize(b);
+    }
+
+    function unitOptionId(schema, value) {
+        var field = ((schema && schema.fields) || []).find(function (item) { return item.id === 'unit'; });
+        if (!field || !value) return '';
+        return typeof ctNormalizeValue === 'function' ? ctNormalizeValue(field, value) : value;
+    }
+
+    function unitChecklistFor(unitId, schema, masterChecklists) {
+
+        var field = ((schema && schema.fields) || []).find(function (item) { return item.id === 'unit'; });
+        var option = field && unitId ? (field.options || []).find(function (item) { return item.id === unitId; }) : null;
+
+        if (!option) {
+            return null;
+        }
+
+        var lists = masterChecklists || [];
+        var label = normalize(option.label);
+
+        // Genauer Name zuerst, dann Kürzel / "… Leitung", zuletzt gleiche
+        // Kürzel bei Tippfehlern ("Muunilinst 10" ↔ "Munilinst 10" = M10).
+        return lists.find(function (list) { return normalize(list.name) === label; }) ||
+            lists.find(function (list) { return optionMatchesTitle(option, normalize(list.name)); }) ||
+            lists.find(function (list) {
+                var name = normalize(list.name);
+                return name.indexOf(' ') !== -1 && label.indexOf(' ') !== -1 && abbreviation(name) === abbreviation(label);
+            }) || null;
+    }
+
+    /*
+     * Untereinheit von "previous" auf "next" geändert:
+     *   - Checkliste der neuen Untereinheit kopieren, wenn sie fehlt
+     *   - Checkliste der alten löschen, wenn darin nichts abgehakt ist
+     * Rückgabe: { added, removed, kept } (jeweils Name oder null)
+     */
+    async function syncUnitChecklist(token, cardId, previous, next, schema, cards) {
+
+        var result = { added: null, removed: null, kept: null };
+        var master = findMaster(cards);
+
+        if (!master || master.id === cardId) {
+            return result;
+        }
+
+        var data = await Promise.all([
+            ctRequest(token, 'cards/' + encodeURIComponent(master.id) + '/checklists', { fields: 'name', checkItems: 'none' }),
+            ctRequest(token, 'cards/' + encodeURIComponent(cardId) + '/checklists', { fields: 'name', checkItem_fields: 'state' })
+        ]);
+
+        var templates = data[0] || [];
+        var mine = data[1] || [];
+        var target = unitChecklistFor(unitOptionId(schema, next), schema, templates);
+        var old = unitChecklistFor(unitOptionId(schema, previous), schema, templates);
+
+        if (old && (!target || old.id !== target.id)) {
+            for (const list of mine.filter(function (l) { return sameChecklist(l.name, old.name); })) {
+                var ticked = (list.checkItems || []).some(function (item) { return item.state === 'complete'; });
+                if (ticked) {
+                    result.kept = list.name;
+                } else {
+                    await ctRequest(token, 'checklists/' + encodeURIComponent(list.id), {}, 'DELETE', [404]);
+                    result.removed = list.name;
+                }
+            }
+        }
+
+        if (target && !mine.some(function (list) { return sameChecklist(list.name, target.name); })) {
+            await ctRequest(token, 'cards/' + encodeURIComponent(cardId) + '/checklists', {
+                idChecklistSource: target.id, name: target.name, pos: 'bottom'
+            }, 'POST');
+            result.added = target.name;
+        }
+
+        return result;
+    }
+
+
+    /*
      * Reine Rechnung, ohne Trello-Zugriff (testbar).
      *
      * cards:  [{ id, name, idList }]
@@ -827,7 +925,27 @@
                 // Neue Karten: Aufgenommen am + Letzte Beförderung
                 var fresh = newcomerPlan(members, values, Date.now());
 
-                return strikes.reduce(function (chain, item) {
+                // Neue Karten mit Untereinheit bekommen deren Checkliste.
+                // Ältere Karten werden nicht nachgetragen.
+                var freshUnits = members.filter(function (card) {
+                    var created = createdAt(card.id);
+                    var unit = unitOptionId(schema, (values[card.id] || {}).unit);
+                    return unit && created && Date.now() - created.getTime() <= NEWCOMER_DAYS * 86400000 &&
+                        !/vorlage/i.test(card.name || '') && !lastWritten['cl:' + card.id + ':' + unit];
+                });
+
+                var checklistsDone = freshUnits.reduce(function (chain, card) {
+                    return chain.then(function () {
+                        var unit = unitOptionId(schema, values[card.id].unit);
+                        return syncUnitChecklist(info.token, card.id, '', unit, schema, cards).then(function () {
+                            lastWritten['cl:' + card.id + ':' + unit] = true;
+                        });
+                    });
+                }, Promise.resolve()).catch(function (error) {
+                    console.warn('CT Fields Untereinheit-Checkliste:', error);
+                });
+
+                return checklistsDone.then(function () { return strikes.reduce(function (chain, item) {
                     return chain.then(function () {
 
                         var key = 'strike:' + item.cardId;
@@ -904,7 +1022,7 @@
                     return changes;
                 });
                 });
-            });
+            }); });
         })
 
         .catch(function (error) {
@@ -958,5 +1076,10 @@
     window.ctStrikeHistory = updateStrikeHistory;
     window.ctHeadcountRun = run;
     window.ctHeadcountSchedule = schedule;
+    window.ctUnitChecklistFor = unitChecklistFor;
+    window.ctUnitOptionId = unitOptionId;
+    window.ctSameChecklist = sameChecklist;
+    window.ctFindUnitMaster = findMaster;
+    window.ctSyncUnitChecklist = syncUnitChecklist;
 
 })();

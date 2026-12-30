@@ -1997,7 +1997,7 @@ function renderData() {
 
 
     return (
-        viewHead('Daten prüfen', 'Doppelte IDs, fehlende Pflichtfelder und Rang, Spalte oder Position, die nicht zusammenpassen.') +
+        viewHead('Daten prüfen', 'Doppelte IDs, fehlende Pflichtfelder, fehlende Checklisten der Untereinheit und Rang, Spalte oder Position, die nicht zusammenpassen.') +
         '<section class="panel">' +
         (items.length
             ? items.map(function (item) {
@@ -2914,6 +2914,44 @@ function markOverfull(items, headcount) {
                 });
             }
         });
+    });
+}
+
+
+/*
+ * Untereinheit gesetzt, aber deren Checkliste (Vorlage auf der Karte
+ * "Checklisten Untereinheit") fehlt auf der Karte: Datenfehler.
+ */
+function markMissingUnitChecklist(items, cards) {
+
+    if (typeof window.ctFindUnitMaster !== 'function') {
+        return;
+    }
+
+    var master = window.ctFindUnitMaster(cards);
+
+    if (!master || !Array.isArray(master.checklists)) {
+        return;
+    }
+
+    items.forEach(function (item) {
+
+        if (!item.values.unit || !Array.isArray(item.card.checklists) || /vorlage/i.test(item.card.name || '')) {
+            return;
+        }
+
+        var template = window.ctUnitChecklistFor(window.ctUnitOptionId(state.schema, item.values.unit), state.schema, master.checklists);
+
+        if (template && !item.card.checklists.some(function (list) {
+            return window.ctSameChecklist(list.name, template.name);
+        })) {
+            item.problems.push({
+                kind: 'unit-checklist',
+                severity: 'warning',
+                priority: 55,
+                text: 'Checkliste „' + template.name + '“ fehlt'
+            });
+        }
     });
 }
 
@@ -3966,6 +4004,8 @@ function load() {
             : [];
 
         markOverfull(result.items, state.headcount);
+
+        markMissingUnitChecklist(result.items, cards);
 
         result.items.forEach(function (item) {
             item.strike = strikeInfo(item);

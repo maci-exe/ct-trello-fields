@@ -53,8 +53,13 @@
                 const next = {...live, ...Object.fromEntries(batch)};
                 await t.set('card','shared','characterData',{v:2,values:next});
                 for (const [id,value] of batch) if (pending.get(id) === value) pending.delete(id);
+                if (batch.has('unit') && unitId(live.unit) !== unitId(next.unit)) {
+                    info('Checkliste der Untereinheit wird angepasst …');
+                    note = await syncUnitChecklist(live.unit, next.unit);
+                }
             }
-            info('Gespeichert ✓','ok');
+            info(note ? 'Gespeichert ✓ · ' + note : 'Gespeichert ✓', note && /nicht/.test(note) ? 'error' : 'ok');
+            note = '';
             if (manual) await t.closeModal();
         } catch (error) {
             retry.hidden = manual;
@@ -62,6 +67,29 @@
         } finally {
             saving = false;
             if (manual) byId('submit').disabled = false;
+        }
+    }
+
+    let note = '';
+    const unitId = value => window.ctUnitOptionId ? ctUnitOptionId(schema,value) : (value || '');
+
+    // Untereinheit geändert: Checkliste von der Karte "Checklisten Untereinheit"
+    // kopieren, alte Checkliste nur entfernen, wenn darin nichts abgehakt ist.
+    async function syncUnitChecklist(previous, next) {
+        if (!window.ctSyncUnitChecklist) return '';
+        try {
+            const tokenInfo = await ctRestGetTokenInfo(t);
+            if (!tokenInfo?.token || !tokenInfo.write)
+                return 'Checkliste nicht angepasst: Schreibzugriff fehlt (im CT Overview erlauben).';
+            const [cards, me] = await Promise.all([t.cards('id','name'), t.card('id')]);
+            if (!ctFindUnitMaster(cards)) return 'Karte „Checklisten Untereinheit“ nicht gefunden, Checkliste nicht angepasst.';
+            const result = await ctSyncUnitChecklist(tokenInfo.token, me.id, previous, next, schema, cards);
+            return [result.added && 'Checkliste „' + result.added + '“ hinzugefügt',
+                result.removed && '„' + result.removed + '“ entfernt',
+                result.kept && '„' + result.kept + '“ bleibt (schon etwas abgehakt)'].filter(Boolean).join(', ');
+        } catch (error) {
+            console.warn('CT Fields – Checkliste Untereinheit', error);
+            return 'Checkliste konnte nicht angepasst werden.';
         }
     }
 
