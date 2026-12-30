@@ -18,8 +18,9 @@ window.ctRequest = async function (token, path, params={}, method='GET', accept=
             error.status = response.status;
             throw error;
         }
-        if (!response.ok || response.status===204 || method!=='GET') return;
-        return await response.json();
+        if (!response.ok || response.status===204 || (method!=='GET' && method!=='POST')) return;
+        // POST liefert z. B. die neu angelegte Karte (ID) zurück.
+        return method==='GET' ? await response.json() : await response.json().catch(()=>undefined);
     } catch (error) {
         if (controller.signal.aborted) throw new Error('Trello hat nicht rechtzeitig geantwortet. Bitte vor einem neuen Versuch aktualisieren.');
         throw error;

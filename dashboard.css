@@ -667,3 +667,11 @@ tr.action-row .action { margin-top: 0; }
 }
 
 .confirm-buttons { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+
+/* Neues Mitglied */
+.people-actions { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.confirm-box.member-box { width: min(560px, 100%); }
+.member-box .strike-field { grid-template-columns: 96px minmax(0, 1fr); }
+.member-box .strike-field input[type="date"] { font: inherit; }
+.member-box .action-error { margin: 0 0 12px; }
+.member-hint { margin: 0 0 14px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }

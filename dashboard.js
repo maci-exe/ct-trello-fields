@@ -2210,7 +2210,8 @@ function renderPeople() {
 
     return (
         '<div class="people-tools"><span>' + plural(items.length,'Karte','Karten') + ' nach Rang</span>' +
-        '<button class="btn" data-export '+(state.exportItems.length?'':'disabled')+'>'+icon('export')+'CSV exportieren</button></div>' +
+        '<span class="people-actions"><button class="btn primary" data-new-member '+(state.canWrite ? '' : 'disabled title="Schreibzugriff fehlt. Erlaube ihn im CT Overview."')+'>+ Neues Mitglied</button>' +
+        '<button class="btn" data-export '+(state.exportItems.length?'':'disabled')+'>'+icon('export')+'CSV exportieren</button></span></div>' +
         '<div class="chips" style="margin-bottom:14px" role="group" aria-label="Filter">' + chips.join('') + '</div>' +
         '<section class="panel"><div class="table-wrap"><table>' +
             '<thead><tr><th>Name</th><th>Rang</th><th class="col-optional">Einheit</th><th class="col-optional">Letzte Beförderung</th><th>Testzeit</th><th>Beförderung</th><th>Hinweise</th><th><span class="visually-hidden">Aktion</span></th></tr></thead>' +
@@ -3234,6 +3235,266 @@ function askStrike(item) {
 }
 
 
+// ======================================================
+// NEUES MITGLIED
+// ======================================================
+
+/*
+ * "Neues Mitglied" im Personal: legt die Karte in der Spalte des Rangs an
+ * (Interessenten bzw. Lance Corporal), setzt Rang, Position, ID und
+ * Letzte Beförderung (= Aufgenommen am), trägt "Aufgenommen am" in die
+ * Beschreibung ein und kopiert die Checklisten "Fortbildungen" und "Orden"
+ * von der Karte "Vorlage-Mitglied".
+ */
+
+var NEW_MEMBER_RANKS = ['private-first-class', 'lance-corporal'];
+var NEW_MEMBER_TEMPLATE = 'vorlagemitglied';
+var NEW_MEMBER_CHECKLISTS = ['Fortbildungen', 'Orden'];
+
+function memberTemplateCard() {
+    return (state.allCards || []).find(function (card) {
+        return descKey(card.name) === NEW_MEMBER_TEMPLATE;
+    }) || null;
+}
+
+function newMemberRankLabel(rankId) {
+    return rankId === 'private-first-class' ? 'Interessent (PFC)' : rankLabel(rankId);
+}
+
+function askNewMember() {
+
+    return new Promise(function (resolve) {
+
+        var form = { name: '', ctId: '', rank: NEW_MEMBER_RANKS[0], joined: isoToday() };
+        var previous = document.activeElement;
+        var overlay = document.createElement('div');
+        overlay.className = 'confirm-overlay';
+
+        function draw(error) {
+
+            var rung = rungFor(form.rank);
+
+            overlay.innerHTML =
+                '<form novalidate class="confirm-box member-box" role="dialog" aria-modal="true" aria-labelledby="memberTitle">' +
+                    '<p class="confirm-kicker">Personal</p>' +
+                    '<h3 id="memberTitle">Neues Mitglied</h3>' +
+                    '<label class="strike-field"><span>Name</span><input type="text" name="name" maxlength="80" placeholder="z. B. Able-3333 | Cooldown"></label>' +
+                    '<label class="strike-field"><span>ID</span><input type="text" name="ctId" maxlength="20" placeholder="z. B. 62-7597"></label>' +
+                    '<div class="strike-field"><span>Rang</span><div class="segment" role="radiogroup">' +
+                        NEW_MEMBER_RANKS.map(function (id) {
+                            var target = rungFor(id);
+                            return '<button type="button" data-member-rank="' + id + '" aria-pressed="' + (id === form.rank) + '"' +
+                                (target && target.listId ? '' : ' disabled title="Spalte fehlt auf dem Board"') + '>' + h(newMemberRankLabel(id)) + '</button>';
+                        }).join('') +
+                    '</div></div>' +
+                    '<label class="strike-field"><span>Aufgenommen</span><input type="date" name="joined" value="' + h(form.joined) + '" max="' + h(isoToday()) + '"></label>' +
+                    '<p class="member-hint">Kommt in die Spalte „' + h(rung ? rung.label : '') + '“' +
+                        (rung && rung.limit != null ? ' (' + rung.count + '/' + rung.limit + ')' : '') +
+                        '. Letzte Beförderung = Aufgenommen am. Checklisten „Fortbildungen“ und „Orden“ kommen von „Vorlage-Mitglied“.</p>' +
+                    (error ? '<p class="action-error">' + h(error) + '</p>' : '') +
+                    '<div class="confirm-buttons">' +
+                        '<button type="button" class="btn" data-confirm-no>Abbrechen</button>' +
+                        '<button type="submit" class="btn primary">Mitglied anlegen</button>' +
+                    '</div>' +
+                '</form>';
+
+            overlay.querySelector('input[name="name"]').value = form.name;
+            overlay.querySelector('input[name="ctId"]').value = form.ctId;
+        }
+
+        function read() {
+            form.name = overlay.querySelector('input[name="name"]').value;
+            form.ctId = overlay.querySelector('input[name="ctId"]').value;
+            form.joined = overlay.querySelector('input[name="joined"]').value;
+        }
+
+        function close(answer) {
+            document.removeEventListener('keydown', onKey, true);
+            overlay.remove();
+            if (previous && previous.focus) previous.focus();
+            resolve(answer);
+        }
+
+        function onKey(event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                close(null);
+            }
+        }
+
+        function fail(text, focus) {
+            draw(text);
+            var input = overlay.querySelector('input[name="' + focus + '"]');
+            if (input) input.focus();
+        }
+
+        overlay.addEventListener('click', function (event) {
+
+            var target = event.target;
+
+            if (target === overlay || target.closest('[data-confirm-no]')) {
+                close(null);
+                return;
+            }
+
+            var rankButton = target.closest('[data-member-rank]');
+
+            if (rankButton) {
+                read();
+                form.rank = rankButton.getAttribute('data-member-rank');
+                draw();
+            }
+        });
+
+        overlay.addEventListener('submit', function (event) {
+
+            event.preventDefault();
+            read();
+
+            var name = form.name.replace(/\s+/g, ' ').trim();
+            var ctId = form.ctId.replace(/\s+/g, '').trim();
+            var key = descKey(name);
+
+            if (!name) return fail('Bitte einen Namen eintragen.', 'name');
+
+            if (state.result.items.some(function (item) { return descKey(item.card.name) === key; })) {
+                return fail('Eine Karte „' + name + '“ gibt es schon.', 'name');
+            }
+
+            if (ctId && state.result.items.some(function (item) { return String(item.ctId || '').toLowerCase() === ctId.toLowerCase(); })) {
+                return fail('Die ID ' + ctId + ' ist schon vergeben.', 'ctId');
+            }
+
+            if (!parseDate(form.joined) || form.joined > isoToday()) {
+                return fail('Bitte ein Datum bis heute wählen.', 'joined');
+            }
+
+            if (!memberTemplateCard()) {
+                return fail('Die Karte „Vorlage-Mitglied“ fehlt auf dem Board.');
+            }
+
+            close({ name: name, ctId: ctId, rank: form.rank, joined: form.joined });
+        });
+
+        document.addEventListener('keydown', onKey, true);
+        draw();
+        document.body.appendChild(overlay);
+        overlay.querySelector('input[name="name"]').focus();
+    });
+}
+
+
+// Beschreibung der Vorlage: "Aufgenommen am" und (bei LCPL) die
+// Zeile "Beförderung zum Lance Corporal" bekommen das Datum.
+function newMemberDescription(desc, rankId, joinedIso) {
+
+    var date = germanDate(joinedIso);
+    var label = descKey(rankLabel(rankId));
+    var lines = String(desc || '').split('\n');
+    var joined = false;
+
+    lines = lines.map(function (line) {
+
+        var join = DESC_JOIN.exec(line);
+
+        if (join) {
+            joined = true;
+            return join[1] + ' ' + date;
+        }
+
+        var rank = DESC_LINE.exec(line);
+
+        if (rank && rankId !== 'private-first-class' && descKey(rank[2]) === label && !rank[4].trim()) {
+            return rank[1] + rank[2] + rank[3] + ' ' + date;
+        }
+
+        return line;
+    });
+
+    // Vorlage ohne diese Zeile: Text behalten, Abschnitt voranstellen.
+    return (joined ? '' : '## Einheitsbeitritt\n\n- Aufgenommen am: ' + date + '\n\n') + lines.join('\n');
+}
+
+
+function wait(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+
+
+async function createMember(choice) {
+
+    if (!state.canWrite || !state.token) {
+        throw new Error('Zum Anlegen fehlt der Schreibzugriff. Erlaube ihn und versuche es erneut.');
+    }
+
+    var rung = rungFor(choice.rank);
+    var template = memberTemplateCard();
+
+    if (!rung || !rung.listId) throw new Error('Für ' + newMemberRankLabel(choice.rank) + ' gibt es keine passende Spalte auf dem Board.');
+    if (!template) throw new Error('Die Karte „Vorlage-Mitglied“ fehlt auf dem Board.');
+
+    var token = state.token;
+    var source = await Promise.all([
+        ctRequest(token, 'cards/' + encodeURIComponent(template.id), { fields: 'desc' }),
+        ctRequest(token, 'cards/' + encodeURIComponent(template.id) + '/checklists', { fields: 'name', checkItems: 'none' })
+    ]);
+
+    var checklists = NEW_MEMBER_CHECKLISTS.map(function (name) {
+        var found = (source[1] || []).find(function (list) { return descKey(list.name) === descKey(name); });
+        if (!found) throw new Error('Auf „Vorlage-Mitglied“ fehlt die Checkliste „' + name + '“.');
+        return found;
+    });
+
+    var card = await ctRequest(token, 'cards', {
+        idList: rung.listId,
+        name: choice.name,
+        desc: newMemberDescription((source[0] && source[0].desc) || emptyTemplate(), choice.rank, choice.joined),
+        pos: 'bottom'
+    }, 'POST');
+
+    if (!card || !card.id) throw new Error('Trello hat die Karte nicht angelegt.');
+
+    // Ab hier existiert die Karte: Teilfehler sammeln statt abbrechen,
+    // damit die Übersicht neu lädt und niemand die Karte doppelt anlegt.
+    var failed = [];
+
+    var values = {};
+    var fieldIds = (state.schema.fields || []).map(function (field) { return field.id; });
+
+    [['rank', choice.rank],
+     ['position', choice.rank === 'private-first-class' ? '' : positionFor(choice.rank)],
+     ['promotion', choice.joined],
+     ['ctId', choice.ctId]].forEach(function (pair) {
+        if (fieldIds.indexOf(pair[0]) !== -1 && pair[1]) values[pair[0]] = pair[1];
+    });
+
+    // Die neue Karte ist für Trello nicht sofort im Board bekannt.
+    for (var attempt = 0; attempt < 8; attempt++) {
+        try {
+            await writeCardValues(card.id, values);
+            break;
+        } catch (error) {
+            if (attempt === 7) failed.push('Felder (Rang, ID, Letzte Beförderung)');
+            else await wait(1500);
+        }
+    }
+
+    for (const list of checklists) {
+        try {
+            await ctRequest(token, 'cards/' + encodeURIComponent(card.id) + '/checklists', {
+                idChecklistSource: list.id, name: list.name, pos: 'bottom'
+            }, 'POST');
+        } catch (error) {
+            failed.push('Checkliste „' + list.name + '“');
+        }
+    }
+
+    if (failed.length) {
+        state.forumError = 'Karte „' + choice.name + '“ ist angelegt, es fehlt aber: ' + failed.join(', ') + '. Bitte in der Karte nachtragen.';
+    }
+}
+
+
 /* Labels, Ablauf und Grund gemeinsam ändern. Bei Teilfehlern bereits bestätigte
    Schritte rückwärts ausgleichen. Fremde Labels bleiben immer unberührt. */
 async function applyStrike(id, existing, wanted, changes, changeHistory) {
@@ -3629,6 +3890,16 @@ els.content.addEventListener('click', function (event) {
 
     // ---------- Rang ändern (Personal / Testzeit nicht bestanden) ----------
 
+    if (event.target.closest('[data-new-member]')) {
+        askNewMember().then(function (choice) {
+            if (choice) {
+                state.action = null;
+                runAction(() => createMember(choice));
+            }
+        });
+        return;
+    }
+
     if ((el = event.target.closest('[data-strike-open]'))) {
         var strikeItem = findItem(el.getAttribute('data-strike-open'));
         if (strikeItem) {
@@ -3982,6 +4253,7 @@ function load() {
 
         cards = values[1] || [];
         lists = values[2] || [];
+        state.allCards = cards;
 
         return loadRestData(cards).then(function () {
             return analyze(state.schema, cards, lists);

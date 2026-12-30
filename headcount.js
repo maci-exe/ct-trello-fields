@@ -552,6 +552,17 @@
                 idChecklistSource: target.id, name: target.name, pos: 'bottom'
             }, 'POST');
             result.added = target.name;
+
+            // Haben mehrere Leute das Board offen, kann dieselbe Checkliste
+            // gleichzeitig doppelt entstehen. Alle behalten die älteste.
+            var after = await ctRequest(token, 'cards/' + encodeURIComponent(cardId) + '/checklists', { fields: 'name', checkItem_fields: 'state' });
+            var same = (after || []).filter(function (list) { return sameChecklist(list.name, target.name); })
+                .sort(function (a, b) { return a.id < b.id ? -1 : 1; });
+            for (const extra of same.slice(1)) {
+                if (!(extra.checkItems || []).some(function (item) { return item.state === 'complete'; })) {
+                    await ctRequest(token, 'checklists/' + encodeURIComponent(extra.id), {}, 'DELETE', [404]);
+                }
+            }
         }
 
         return result;
@@ -930,15 +941,19 @@
                 var freshUnits = members.filter(function (card) {
                     var created = createdAt(card.id);
                     var unit = unitOptionId(schema, (values[card.id] || {}).unit);
-                    return unit && created && Date.now() - created.getTime() <= NEWCOMER_DAYS * 86400000 &&
+                    return unit && created && findMaster(cards) && Date.now() - created.getTime() <= NEWCOMER_DAYS * 86400000 &&
                         !/vorlage/i.test(card.name || '') && !lastWritten['cl:' + card.id + ':' + unit];
                 });
 
                 var checklistsDone = freshUnits.reduce(function (chain, card) {
                     return chain.then(function () {
                         var unit = unitOptionId(schema, values[card.id].unit);
-                        return syncUnitChecklist(info.token, card.id, '', unit, schema, cards).then(function () {
-                            lastWritten['cl:' + card.id + ':' + unit] = true;
+                        return t.get(card.id, 'shared', 'characterData', {}).then(function (data) {
+                            // Untereinheit inzwischen geändert: nächster Durchlauf
+                            if (unitOptionId(schema, storedValues(data).unit) !== unit) return;
+                            return syncUnitChecklist(info.token, card.id, '', unit, schema, cards).then(function () {
+                                lastWritten['cl:' + card.id + ':' + unit] = true;
+                            });
                         });
                     });
                 }, Promise.resolve()).catch(function (error) {
